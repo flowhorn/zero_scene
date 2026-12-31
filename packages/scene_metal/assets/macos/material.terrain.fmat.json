@@ -1,0 +1,93 @@
+{
+  "Terrain": {
+    "name": "Terrain",
+    "framework_varying_schema": 2,
+    "domain": "surface",
+    "shading_model": "lit",
+    "blending": "opaque",
+    "culling": "back",
+    "uniform_block": "MaterialParams",
+    "attributes": [],
+    "depth_surface": {
+      "linear_depth_normal": "TerrainDepthNormalSurface"
+    },
+    "parameters": [],
+    "samplers": [
+      {
+        "name": "terrain_control",
+        "type": "sampler2D",
+        "hint": {
+          "kind": "default_transparent"
+        }
+      },
+      {
+        "name": "terrain_normal",
+        "type": "sampler2D",
+        "hint": {
+          "kind": "default_normal"
+        }
+      },
+      {
+        "name": "terrain_albedo",
+        "type": "sampler2D",
+        "hint": {
+          "kind": "default_white"
+        }
+      },
+      {
+        "name": "terrain_detail",
+        "type": "sampler2D",
+        "hint": {
+          "kind": "default_normal"
+        }
+      }
+    ]
+  },
+  "TerrainCutout": {
+    "name": "TerrainCutout",
+    "framework_varying_schema": 2,
+    "domain": "surface",
+    "shading_model": "lit",
+    "alpha_to_coverage": true,
+    "blending": "opaque",
+    "culling": "back",
+    "uniform_block": "MaterialParams",
+    "attributes": [],
+    "depth_surface": {
+      "linear_depth": "TerrainCutoutDepthSurface",
+      "linear_depth_normal": "TerrainCutoutDepthNormalSurface",
+      "shadow": "TerrainCutoutShadowSurface"
+    },
+    "parameters": [],
+    "samplers": [
+      {
+        "name": "terrain_control",
+        "type": "sampler2D",
+        "hint": {
+          "kind": "default_transparent"
+        }
+      },
+      {
+        "name": "terrain_normal",
+        "type": "sampler2D",
+        "hint": {
+          "kind": "default_normal"
+        }
+      },
+      {
+        "name": "terrain_albedo",
+        "type": "sampler2D",
+        "hint": {
+          "kind": "default_white"
+        }
+      },
+      {
+        "name": "terrain_detail",
+        "type": "sampler2D",
+        "hint": {
+          "kind": "default_normal"
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,4 @@
+[submodule "third_party/flutter_scene"]
+	path = third_party/flutter_scene
+	url = https://github.com/bdero/flutter_scene.git
+	shallow = true

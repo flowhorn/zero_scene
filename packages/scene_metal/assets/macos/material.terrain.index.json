@@ -1,0 +1,18 @@
+{
+  "schema": 2,
+  "package": "scene3d",
+  "bundleName": "terrain",
+  "shaderBundleFileName": "material.terrain.shaderbundle",
+  "sidecarFileName": "material.terrain.fmat.json",
+  "defines": [],
+  "materials": {
+    "Terrain": {
+      "entryName": "Terrain",
+      "source": "assets/materials/terrain.fmat"
+    },
+    "TerrainCutout": {
+      "entryName": "TerrainCutout",
+      "source": "assets/materials/terrain_cutout.fmat"
+    }
+  }
+}

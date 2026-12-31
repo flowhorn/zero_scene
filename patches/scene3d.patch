@@ -1,0 +1,2174 @@
+diff --git a/packages/scene3d/lib/scene.dart b/packages/scene3d/lib/scene.dart
+index f7830d3..45d0cd2 100644
+--- a/packages/scene3d/lib/scene.dart
++++ b/packages/scene3d/lib/scene.dart
+@@ -247,7 +247,8 @@ export 'src/geometry/splat_geometry.dart' show SplatCropMode;
+ export 'src/splats/gaussian_splats.dart' show GaussianSplats;
+ export 'src/splats/splat_codec.dart' show SplatFormat;
+ export 'src/splats/splat_data.dart' show SplatColorSpace, SplatData;
+-export 'src/instanced_mesh.dart' show InstancedMesh;
++export 'src/instanced_mesh.dart'
++    show InstanceLod, InstanceOcclusion, InstancedMesh;
+ export 'src/light.dart'
+     show
+         DirectionalLight,
+diff --git a/packages/scene3d/lib/src/components/instanced_mesh_component.dart b/packages/scene3d/lib/src/components/instanced_mesh_component.dart
+index 0d2aa06..c4168a0 100644
+--- a/packages/scene3d/lib/src/components/instanced_mesh_component.dart
++++ b/packages/scene3d/lib/src/components/instanced_mesh_component.dart
+@@ -123,6 +123,7 @@ class InstancedMeshComponent extends Component {
+     item.instanceAttributeFloats = instancedMesh.instanceAttributeFloats;
+     item.instanceWindingFlipped = instancedMesh.windingFlipped;
+     item.cullInstances = instancedMesh.cullInstances;
++    item.gpuCullInstances = instancedMesh.gpuCullInstances;
+     item.sortTransparentInstances = instancedMesh.sortTransparentInstances;
+     if (staticShadowChanged) {
+       node.internalRenderScene?.markStaticShadowDirty();
+diff --git a/packages/scene3d/lib/src/geometry/geometry.dart b/packages/scene3d/lib/src/geometry/geometry.dart
+index 4cb1fb6..60567dd 100644
+--- a/packages/scene3d/lib/src/geometry/geometry.dart
++++ b/packages/scene3d/lib/src/geometry/geometry.dart
+@@ -1252,14 +1252,24 @@ abstract class Geometry {
+     double depthBias = 0.0,
+   });
+ 
+-  /// Optional internal GPU buffer holding a `DrawIndirectArgs` (16 bytes,
+-  /// non-indexed) or `DrawIndexedIndirectArgs` (20 bytes, indexed) struct.
+-  ///
+-  /// Kept internal until a higher-level GPU-driven culling API owns the
+-  /// producer and degenerate-slot fallback on `InstancedMesh`.
+-  // TODO(gpu-driven-instanced-culling): expose GPU-driven frustum culling on
+-  // InstancedMesh using zero-scale degenerate slots so backends without native
+-  // indirect draw draw the full capacity directly with identical output.
++  /// Number of elements in the full draw, before any selector window.
++  @internal
++  int get drawElementCount => _indices == null ? _vertexCount : _indexCount;
++
++  /// Draws a compacted instance stream without installing per-view state
++  /// on this geometry, which may be shared by other items and passes.
++  @internal
++  void drawIndirect(gpu.RenderPass pass, gpu.BufferView arguments) {
++    drawIndirectCompat(
++      pass,
++      arguments.buffer,
++      drawElementCount,
++      offsetInBytes: arguments.offsetInBytes,
++      indexed: _indices != null,
++    );
++  }
++
++  /// Optional indirect arguments supplied by a low-level geometry producer.
+   @internal
+   IndirectDrawBuffer? indirectDrawBuffer;
+ 
+@@ -1272,19 +1282,13 @@ abstract class Geometry {
+     final indirect = indirectDrawBuffer;
+     if (indirect != null && _windowFirst == 0 && _windowCount == null) {
+       if (gpu.supportsIndirectDraw) {
+-        if (_indices != null) {
+-          gpu.drawIndexedIndirectPass(
+-            pass,
+-            indirect.deviceBuffer,
+-            offsetInBytes: indirectDrawOffset,
+-          );
+-        } else {
+-          gpu.drawIndirectPass(
+-            pass,
+-            indirect.deviceBuffer,
+-            offsetInBytes: indirectDrawOffset,
+-          );
+-        }
++        drawIndirectCompat(
++          pass,
++          indirect.deviceBuffer,
++          drawElementCount,
++          indexed: _indices != null,
++          offsetInBytes: indirectDrawOffset,
++        );
+         return;
+       }
+       if (_indices != null) {
+diff --git a/packages/scene3d/lib/src/instanced_mesh.dart b/packages/scene3d/lib/src/instanced_mesh.dart
+index fc6a782..02ca1c7 100644
+--- a/packages/scene3d/lib/src/instanced_mesh.dart
++++ b/packages/scene3d/lib/src/instanced_mesh.dart
+@@ -10,6 +10,53 @@ import 'package:scene3d/src/material/material.dart';
+ import 'package:scene3d/src/mesh_draw.dart';
+ import 'package:vector_math/vector_math.dart';
+ 
++/// Which depth data to use for GPU instance occlusion.
++///
++/// {@category Scene graph}
++enum InstanceOcclusion {
++  /// Draw large full-detail occluders in a separate linear depth pass.
++  depthPrepass,
++
++  /// Shade the full-detail level first, then test the cheaper levels against
++  /// its depth. Requires at least one alternative level.
++  lodFirst,
++
++  /// Use the previous view's hierarchy to defer likely hidden instances.
++  /// Retest them against the current opaque depth before rejecting any.
++  temporal,
++}
++
++/// A cheaper geometry for instances whose projected world bounding box is
++/// smaller than [belowPixels] along both axes. Uses the mesh's material.
++///
++/// {@category Scene graph}
++final class InstanceLod {
++  const InstanceLod({required this.geometry, required this.belowPixels});
++
++  /// Must fit inside the base geometry's local bounds and use its winding.
++  final UnskinnedGeometry geometry;
++  final double belowPixels;
++}
++
++List<InstanceLod> _checkedLevels(List<InstanceLod> levels) {
++  if (levels.length > 3) {
++    throw ArgumentError.value(levels.length, 'gpuLods.length', 'Maximum 3');
++  }
++  var previous = double.infinity;
++  for (final level in levels) {
++    final pixels = level.belowPixels;
++    if (!(pixels > 0 && pixels < previous)) {
++      throw ArgumentError.value(
++        pixels,
++        'belowPixels',
++        'Expected finite, positive, strictly decreasing thresholds',
++      );
++    }
++    previous = pixels;
++  }
++  return levels.isEmpty ? const [] : List<InstanceLod>.unmodifiable(levels);
++}
++
+ /// Many copies of one [Geometry] / [Material] pair, each placed by its
+ /// own model transform.
+ ///
+@@ -29,9 +76,27 @@ class InstancedMesh implements MeshDrawSource {
+   InstancedMesh({
+     required this.geometry,
+     required this.material,
+-    this.cullInstances = false,
++    bool cullInstances = false,
++    bool gpuCullInstances = false,
++    bool compactInstanceIds = false,
++    List<InstanceLod> gpuLods = const [],
++    bool gpuOcclusionCulling = false,
++    InstanceOcclusion? gpuOcclusionMode,
+     this.sortTransparentInstances = true,
+-  });
++  }) : gpuLods = _checkedLevels(gpuLods),
++       gpuOcclusionMode =
++           gpuOcclusionMode ??
++           (gpuOcclusionCulling ? InstanceOcclusion.depthPrepass : null),
++       compactInstanceIds =
++           compactInstanceIds ||
++           gpuLods.isNotEmpty ||
++           gpuOcclusionCulling ||
++           gpuOcclusionMode != null,
++       _gpuCullInstances = gpuCullInstances,
++       _cullInstances = cullInstances;
++
++  final bool _cullInstances;
++  final bool _gpuCullInstances;
+ 
+   /// The geometry drawn for every instance.
+   final Geometry geometry;
+@@ -44,7 +109,43 @@ class InstancedMesh implements MeshDrawSource {
+   /// Enable this for large spatial groups whose individual instances can enter
+   /// the view at different times. Small compact groups are usually cheaper to
+   /// draw after the single aggregate cull.
+-  final bool cullInstances;
++  bool get cullInstances => _cullInstances || gpuCullInstances;
++
++  /// Requests GPU frustum culling for the opaque color draw. Implies
++  /// [cullInstances]. The device must support compute and indirect draws.
++  ///
++  /// The renderer retains the world bounds and instance records on the GPU
++  /// and compacts visible records in unspecified order. Best for large,
++  /// mostly static meshes. Changing instance data uploads the whole group.
++  /// Avoid relying on instance IDs or draw order for these meshes.
++  ///
++  /// While shaders load, on unsupported devices, and for draws that need
++  /// sorting, mixed winding, extra clip planes or a [drawSelector], the
++  /// renderer uses the usual CPU culling path. Shadow and depth passes
++  /// keep their own visibility decisions.
++  bool get gpuCullInstances => _gpuCullInstances || compactInstanceIds;
++
++  /// Compact a 32-bit index per visible instance. The vertex shader fetches
++  /// its transform and tint from the original records. Implies [gpuCullInstances].
++  /// Requires render storage buffers and standard unskinned vertices without
++  /// custom attributes. Unsupported draws use the base geometry.
++  final bool compactInstanceIds;
++
++  /// Up to three alternative geometries in decreasing pixel threshold order.
++  /// Selection is a hard switch in the opaque color pass only. Each level
++  /// reserves a four-byte ID per candidate and one indirect draw per view.
++  /// A nonempty list implies [compactInstanceIds].
++  final List<InstanceLod> gpuLods;
++
++  /// Requests occlusion culling. Passing true without [gpuOcclusionMode]
++  /// selects [InstanceOcclusion.depthPrepass].
++  bool get gpuOcclusionCulling => gpuOcclusionMode != null;
++
++  /// Enables occlusion culling and [compactInstanceIds]. Only for fully
++  /// opaque, depth-tested, single-sample color views. The two split modes
++  /// require compute reads of scene depth and internally owned depth. Where
++  /// unavailable, instance ID compaction and LOD still run without occlusion.
++  final InstanceOcclusion? gpuOcclusionMode;
+ 
+   /// Whether translucent instances are sorted back to front before drawing.
+   ///
+diff --git a/packages/scene3d/lib/src/render/draw_recorder.dart b/packages/scene3d/lib/src/render/draw_recorder.dart
+index 8219ba1..7465ed3 100644
+--- a/packages/scene3d/lib/src/render/draw_recorder.dart
++++ b/packages/scene3d/lib/src/render/draw_recorder.dart
+@@ -63,6 +63,9 @@ enum BatchBreakReason {
+   /// This or the next item picks its instances or index range per draw
+   /// (a [MeshDrawSelector]).
+   drawSelector,
++
++  /// The instance count comes from a separate indirect command.
++  indirectDraw,
+ }
+ 
+ /// What the encoder knows about the draw calls it is about to issue.
+diff --git a/packages/scene3d/lib/src/render/instance_batching.dart b/packages/scene3d/lib/src/render/instance_batching.dart
+index 79557b6..4a1c6b8 100644
+--- a/packages/scene3d/lib/src/render/instance_batching.dart
++++ b/packages/scene3d/lib/src/render/instance_batching.dart
+@@ -19,6 +19,9 @@ abstract interface class OpaqueBatchRecord {
+ 
+   /// Whether the item picks its instances or index range per draw.
+   bool get hasDrawSelector;
++
++  /// An indirect command owns its instance stream and cannot merge.
++  bool get hasIndirectDraw;
+ }
+ 
+ /// The end of the batch starting at [start]. Under [froxelLighting] each
+@@ -42,6 +45,7 @@ int opaqueBatchEnd(
+       first.jointsTexture != null ||
+       first.morphWeights != null ||
+       first.material.instanceAttributes != null ||
++      first.hasIndirectDraw ||
+       first.hasDrawSelector) {
+     return start + 1;
+   }
+@@ -69,6 +73,7 @@ bool _canBatchOpaque(
+       first.receivesShadows == next.receivesShadows &&
+       next.jointsTexture == null &&
+       next.morphWeights == null &&
++      !next.hasIndirectDraw &&
+       !next.hasDrawSelector;
+ }
+ 
+@@ -89,6 +94,9 @@ BatchBreakReason opaqueBatchBreakReason(
+   if (first.material.instanceAttributes != null) {
+     return BatchBreakReason.instanceAttributes;
+   }
++  if (first.hasIndirectDraw || (next?.hasIndirectDraw ?? false)) {
++    return BatchBreakReason.indirectDraw;
++  }
+   if (first.hasDrawSelector) return BatchBreakReason.drawSelector;
+   if (next == null) return BatchBreakReason.none;
+   if (!identical(first.pipeline, next.pipeline)) {
+diff --git a/packages/scene3d/lib/src/render/instance_culling.dart b/packages/scene3d/lib/src/render/instance_culling.dart
+new file mode 100644
+index 0000000..b13902c
+--- /dev/null
++++ b/packages/scene3d/lib/src/render/instance_culling.dart
+@@ -0,0 +1,260 @@
++import 'dart:typed_data';
++
++import 'package:scene3d/src/geometry/geometry.dart';
++import 'package:scene3d/src/geometry/vertex_layout.dart';
++import 'package:scene3d/src/instanced_mesh.dart';
++import 'package:scene3d/src/render/depth_raster.dart';
++import 'package:scene3d/src/render/engine_compute_shaders.dart';
++import 'package:scene3d/src/render/frame_transients.dart';
++import 'package:scene3d/src/render/mesh_draw_selection.dart';
++import 'package:scene3d/src/render/render_graph.dart';
++import 'package:scene3d/src/render/render_scene.dart';
++import 'package:scene3d/src/render/render_stats.dart';
++import 'package:scene3d/src/render/uniform_slots.dart';
++import 'package:scene3d/src/scene_encoder.dart' show tryResolvePipeline;
++import 'package:scene3d/src/shaders.dart';
++import 'package:scene_core/src/base/foundation.dart';
++import 'package:scene_core/src/base/geometry.dart';
++import 'package:scene_core/src/gpu/gpu.dart' as gpu;
++import 'package:scene_core/src/gpu/storage_buffer.dart';
++import 'package:vector_math/vector_math.dart';
++
++part 'instance_id_culling.dart';
++
++/// The vertex stream and matching command for one opaque draw.
++final class CulledInstances {
++  CulledInstances._(
++    this.geometry,
++    this.flipped,
++    this.vertices,
++    this.arguments, {
++    this.idShader,
++    this.idLayout,
++    this.records,
++    this.recordSlot,
++  });
++
++  final Geometry geometry;
++  final gpu.BufferView vertices;
++  final gpu.BufferView arguments;
++  final bool flipped;
++  final gpu.Shader? idShader;
++  final VertexLayoutDescriptor? idLayout;
++  final gpu.BufferView? records;
++  final gpu.GpuStorageBufferSlot? recordSlot;
++
++  void bindInstances(gpu.RenderPass pass) {
++    pass.bindVertexBuffer(vertices, slot: geometry.vertexStreamCount);
++    if (records != null) {
++      gpu.bindRenderPassStorageBuffer(pass, recordSlot!, records!);
++      activeRenderCounters.instanceIdDraws++;
++    }
++  }
++
++  static gpu.BufferView _output(int bytes) => StorageBuffer.allocate(
++    byteLength: bytes,
++    hostVisible: false,
++  ).asBufferView();
++}
++
++/// Persistent inputs are immutable while the GPU might read them. Outputs are
++/// GPU-only: each view resets, compacts and draws in queue order before the
++/// next view writes them, even with multiple frames in flight.
++final class _Inputs {
++  _Inputs(this.version, Float32List bounds, Float32List data, this.flipped)
++    : bounds = _upload(bounds),
++      records = _upload(data);
++
++  final int version;
++  final gpu.BufferView bounds;
++  final gpu.BufferView records;
++  final bool flipped;
++  List<CulledInstances>? packed;
++  _IdBatch? ids;
++
++  static gpu.BufferView _upload(Float32List data) {
++    final buffer = StorageBuffer.fromData(data);
++    buffer.deviceBuffer.restoreContents = () => buffer.writeBytes(data);
++    return buffer.asBufferView();
++  }
++}
++
++final class _Kernel {
++  _Kernel(gpu.Shader shader)
++    : pipeline = gpu.createComputePipeline(shader),
++      bounds = gpu.getStorageBufferSlot(shader, 'InstanceBounds'),
++      source = gpu.getStorageBufferSlot(shader, 'InstanceSource'),
++      output = gpu.getStorageBufferSlot(shader, 'InstanceOutput'),
++      draw = gpu.getStorageBufferSlot(shader, 'InstanceDraw'),
++      info = shader.cachedUniformSlot('InstanceCullInfo');
++
++  final gpu.GpuComputePipeline pipeline;
++  final gpu.GpuStorageBufferSlot bounds, source, output, draw;
++  final gpu.UniformSlot info;
++}
++
++/// Encodes the compute work before the view opens its color render pass.
++/// A null result leaves the regular CPU cull and direct draw in charge.
++abstract final class InstanceCulling {
++  static final _inputs = Expando<_Inputs>('instance culling');
++  static _Kernel? _kernel;
++  static bool _failed = false;
++  static final _params = Uint32List(28);
++  static final _planes = Float32List.view(_params.buffer);
++
++  static List<CulledInstances>? encode(
++    gpu.CommandBuffer commands,
++    RenderItem item,
++    Frustum frustum, {
++    required Matrix4 clip,
++    required Vector3 eye,
++    required Vector3 forward,
++    required Size2D dimensions,
++    required DepthRaster raster,
++    required bool allowIds,
++    required TransientTexturePool? occlusionPool,
++    required InstanceVisibilityPass? visibility,
++  }) {
++    final geometry = item.geometry;
++    final bounds = item.instanceWorldBounds;
++    final data = item.instanceWorldData;
++    final winding = item.instanceWorldWindingFlipped;
++    if (_failed ||
++        !gpu.supportsCompute ||
++        !gpu.supportsIndirectDraw ||
++        !item.material.drawsOpaque ||
++        item.material.displayReferred ||
++        item.lod != null ||
++        hasMeshDrawSelector(item) ||
++        geometry is! UnskinnedGeometry ||
++        geometry.morphTargets != null ||
++        !geometry.drawsInstancesTogether ||
++        geometry.indirectDrawBuffer != null ||
++        geometry.drawElementCount == 0 ||
++        bounds == null ||
++        data == null ||
++        winding == null ||
++        winding.isEmpty) {
++      return null;
++    }
++    final count = winding.length;
++    final groups = (count + 63) ~/ 64;
++    final limits = gpu.computeLimits;
++    // Keep each binding within WebGPU's portable 128 MiB limit.
++    if (groups > limits.maxWorkgroupCount.$1 ||
++        limits.maxWorkgroupInvocations < 64 ||
++        limits.maxWorkgroupSize.$1 < 64 ||
++        data.lengthInBytes > 128 * 1024 * 1024) {
++      return null;
++    }
++
++    final library = EngineComputeShaders.request();
++    if (library == null) return null;
++    try {
++      var inputs = _inputs[item];
++      if (inputs == null || inputs.version != item.instanceDataVersion) {
++        final first = winding.first;
++        if (winding.any((value) => value != first)) return null;
++        final previous = inputs;
++        inputs = _Inputs(item.instanceDataVersion, bounds, data, first != 0);
++        if (previous != null &&
++            previous.flipped == inputs.flipped &&
++            previous.records.lengthInBytes == data.lengthInBytes) {
++          inputs.packed = previous.packed;
++          // Reuse only GPU-written output ranges. Each version must bind
++          // its own immutable record buffer for vertex fetch.
++          inputs.ids = previous.ids;
++        }
++        _inputs[item] = inputs;
++      }
++      _plane(0, frustum.plane0);
++      _plane(4, frustum.plane1);
++      _plane(8, frustum.plane2);
++      _plane(12, frustum.plane3);
++      _plane(16, frustum.plane4);
++      _plane(20, frustum.plane5);
++      final mesh = item.drawSource;
++      if (allowIds &&
++          mesh is InstancedMesh &&
++          mesh.compactInstanceIds &&
++          _IdBatch.supported(item, mesh)) {
++        final batch = inputs.ids;
++        if (batch == null || !batch.matches(mesh, inputs)) {
++          inputs.ids = _IdBatch(
++            library,
++            mesh,
++            inputs,
++            count,
++            reuse: batch?.mesh == mesh ? batch : null,
++          );
++        }
++        return inputs.ids!.encode(
++          commands,
++          inputs,
++          _planes,
++          clip,
++          eye,
++          forward,
++          dimensions,
++          raster,
++          occlusionPool,
++          visibility,
++          item,
++        );
++      }
++      final kernel = _kernel ??= _Kernel(library['CullInstances']!);
++      if (inputs.packed?.first.geometry != geometry) {
++        inputs.packed = [
++          CulledInstances._(
++            geometry,
++            inputs.flipped,
++            CulledInstances._output(data.lengthInBytes),
++            CulledInstances._output(20),
++          ),
++        ];
++      }
++      final draw = inputs.packed!.single;
++      _params[24] = 0;
++      _params[25] = data.length ~/ count;
++      _params[26] = geometry.drawElementCount;
++      final pass = gpu.createComputePass(commands);
++      try {
++        pass
++          ..bindPipeline(kernel.pipeline)
++          ..bindStorageBuffer(kernel.bounds, inputs.bounds)
++          ..bindStorageBuffer(kernel.source, inputs.records)
++          ..bindStorageBuffer(kernel.output, draw.vertices)
++          ..bindStorageBuffer(kernel.draw, draw.arguments)
++          ..bindUniform(
++            kernel.info,
++            uniformTransients.emplace(scratchBytesOf(_params)),
++          )
++          ..dispatch(1);
++        _params[24] = count;
++        pass
++          ..bindUniform(
++            kernel.info,
++            uniformTransients.emplace(scratchBytesOf(_params)),
++          )
++          ..dispatch(groups);
++      } finally {
++        pass.end();
++      }
++      return inputs.packed;
++    } catch (error, stack) {
++      _failed = true;
++      reportEngineError(
++        error,
++        stack,
++        context:
++            'while culling instances in compute. Falling back to CPU culling',
++      );
++      return null;
++    }
++  }
++
++  static void _plane(int offset, Plane plane) {
++    _planes.setAll(offset, plane.normal.storage);
++    _planes[offset + 3] = plane.constant;
++  }
++}
+diff --git a/packages/scene3d/lib/src/render/instance_id_culling.dart b/packages/scene3d/lib/src/render/instance_id_culling.dart
+new file mode 100644
+index 0000000..a0bedc2
+--- /dev/null
++++ b/packages/scene3d/lib/src/render/instance_id_culling.dart
+@@ -0,0 +1,542 @@
++part of 'instance_culling.dart';
++
++const _idStream = VertexBufferDescriptor(
++  strideInBytes: 4,
++  stepMode: gpu.VertexStepMode.instance,
++  attributes: [
++    VertexAttributeDescriptor(
++      name: 'instance_id',
++      format: gpu.VertexFormat.uint32,
++    ),
++  ],
++);
++
++final class _IdKernel {
++  _IdKernel(gpu.Shader shader, this.vertex)
++    : pipeline = gpu.createComputePipeline(shader),
++      bounds = gpu.getStorageBufferSlot(shader, 'InstanceBounds'),
++      ids = gpu.getStorageBufferSlot(shader, 'InstanceIds'),
++      commands = gpu.getStorageBufferSlot(shader, 'InstanceCommands'),
++      depths = gpu.getStorageBufferSlot(shader, 'DepthLevels'),
++      recovery = gpu.getStorageBufferSlot(shader, 'RecoveryDispatch'),
++      records = gpu.getStorageBufferSlot(vertex, 'InstanceRecords'),
++      info = shader.cachedUniformSlot('InstanceIdInfo');
++
++  final gpu.Shader vertex;
++  final gpu.GpuComputePipeline pipeline;
++  final gpu.GpuStorageBufferSlot bounds,
++      ids,
++      commands,
++      depths,
++      recovery,
++      records;
++  final gpu.UniformSlot info;
++  final unusedDispatch = CulledInstances._output(12);
++  final unusedDepth = CulledInstances._output(4);
++}
++
++// Shared by all split draws in this view. The first opaque phase produces
++// one hierarchy. On the same queue, history reads precede this frame's
++// overwrite even with several command buffers in flight.
++final class InstanceVisibilityPass {
++  InstanceVisibilityPass(this.camera);
++  final Object camera;
++  static final _histories = Expando<_VisibilityHistory>();
++  final _work = <(_IdBatch, _Inputs)>[];
++  final pending = <(RenderItem, List<CulledInstances>)>[];
++  _VisibilityHistory? _history;
++
++  List<CulledInstances> _enqueue(
++    gpu.CommandBuffer commands,
++    RenderItem item,
++    _IdBatch batch,
++    _Inputs inputs,
++    Size2D size,
++  ) {
++    final temporal = batch.temporal;
++    final history = temporal
++        ? (_history ??= _histories[camera] ??= _VisibilityHistory())
++        : null;
++    final previous =
++        history != null &&
++        history.width == size.width &&
++        history.height == size.height &&
++        history.levels?.buffer.isValid == true;
++    batch.floats[50] = previous ? history.sign : 0;
++    if (previous) batch.floats.setAll(64, history.clip.storage);
++    batch._dispatch(
++      commands,
++      inputs,
++      temporal ? 4 : 3,
++      previous ? history.levels! : batch.kernel.unusedDepth,
++    );
++    _work.add((batch, inputs));
++    pending.add((item, batch.remaining));
++    return batch.initial;
++  }
++
++  void refine(
++    gpu.CommandBuffer commands,
++    gpu.Texture depth,
++    Matrix4 clip,
++    bool reversed,
++  ) {
++    activeRenderCounters.instanceDepthSplits++;
++    final history = _history;
++    // Reduction and recovery share a serial pass. The GPU consumes the
++    // dispatch size written during prediction before the opaque draw.
++    final pass = gpu.createComputePass(commands);
++    try {
++      final levels = _IdBatch._pyramid!._reduce(
++        commands,
++        depth,
++        depth.width,
++        depth.height,
++        reversed: reversed,
++        history: history,
++        existingPass: pass,
++      );
++      for (final (batch, inputs) in _work) {
++        batch._dispatch(
++          commands,
++          inputs,
++          batch.temporal ? 6 : 5,
++          levels,
++          existingPass: pass,
++        );
++      }
++      if (history != null) {
++        history.clip.setFrom(clip);
++        history.width = depth.width;
++        history.height = depth.height;
++        history.sign = reversed ? -1 : 1;
++        history.levels = levels;
++      }
++    } finally {
++      pass.end();
++    }
++  }
++}
++
++final class _VisibilityHistory {
++  final clip = Matrix4.zero();
++  int width = 0, height = 0;
++  double sign = 0;
++  gpu.BufferView? levels;
++}
++
++bool _split(InstancedMesh mesh) =>
++    mesh.gpuOcclusionMode == InstanceOcclusion.temporal ||
++    mesh.gpuOcclusionMode == InstanceOcclusion.lodFirst;
++
++final class _IdBatch {
++  _IdBatch(
++    gpu.ShaderLibrary library,
++    this.mesh,
++    _Inputs inputs,
++    this.count, {
++    _IdBatch? reuse,
++  }) : kernel = _kernel ??= _IdKernel(
++         library['CullInstanceIds']!,
++         library['InstanceIdVertex']!,
++       ),
++       ids =
++           reuse?.ids ??
++           CulledInstances._output(
++             4 * count * (1 + mesh.gpuLods.length + (_split(mesh) ? 1 : 0)),
++           ),
++       arguments =
++           reuse?.arguments ??
++           CulledInstances._output(
++             20 *
++                     (1 + mesh.gpuLods.length) *
++                     (mesh.gpuOcclusionMode == InstanceOcclusion.temporal
++                         ? 2
++                         : 1) +
++                 (_split(mesh) ? 4 : 0),
++           ) {
++    final geometries = [
++      mesh.geometry,
++      for (final level in mesh.gpuLods) level.geometry,
++    ];
++    for (final (i, geometry) in geometries.indexed) {
++      final streams = geometry.instancedVertexLayout!.buffers;
++      draws.add(
++        CulledInstances._(
++          geometry,
++          inputs.flipped,
++          gpu.BufferView(
++            ids.buffer,
++            offsetInBytes: 4 * count * i,
++            lengthInBytes: 4 * count,
++          ),
++          gpu.BufferView(
++            arguments.buffer,
++            offsetInBytes: 20 * i,
++            lengthInBytes: 20,
++          ),
++          idShader: kernel.vertex,
++          idLayout: VertexLayoutDescriptor(
++            buffers: [...streams.take(streams.length - 1), _idStream],
++          ),
++          records: inputs.records,
++          recordSlot: kernel.records,
++        ),
++      );
++    }
++    for (final (i, level) in mesh.gpuLods.indexed) {
++      floats[52 + i] = level.belowPixels;
++    }
++  }
++
++  static _IdKernel? _kernel;
++  static _DepthPyramid? _pyramid;
++  final _IdKernel kernel;
++  final InstancedMesh mesh;
++  final int count;
++  final gpu.BufferView ids, arguments;
++  late final recoveryDispatch = CulledInstances._output(12);
++  final draws = <CulledInstances>[];
++  bool get temporal => mesh.gpuOcclusionMode == InstanceOcclusion.temporal;
++  late final initial = temporal ? draws : [draws.first];
++  // The queued tail is disjoint from all instance-rate vertex ranges. In
++  // temporal mode the second pass refills those ranges with recovered IDs.
++  late final remaining = temporal
++      ? [
++          for (final (i, draw) in draws.indexed)
++            CulledInstances._(
++              draw.geometry,
++              draw.flipped,
++              draw.vertices,
++              gpu.BufferView(
++                arguments.buffer,
++                offsetInBytes: 20 * (draws.length + i),
++                lengthInBytes: 20,
++              ),
++              idShader: draw.idShader,
++              idLayout: draw.idLayout,
++              records: draw.records,
++              recordSlot: draw.recordSlot,
++            ),
++        ]
++      : draws.sublist(1);
++  final words = Uint32List(80);
++  late final floats = Float32List.view(words.buffer);
++
++  bool matches(InstancedMesh source, _Inputs inputs) =>
++      identical(source, mesh) &&
++      identical(draws.first.records, inputs.records) &&
++      draws.every(
++        (draw) =>
++            draw.geometry.vertexStreamCount + 1 ==
++            draw.idLayout!.buffers.length,
++      );
++
++  static bool supported(RenderItem item, InstancedMesh mesh) {
++    if (!gpu.supportsRenderStorageBuffers ||
++        item.instanceAttributeFloats != 0 ||
++        item.material.vertexShaderForGeometry(item.geometry) != null ||
++        !identical(mesh.geometry, item.geometry)) {
++      return false;
++    }
++    final base = mesh.geometry;
++    bool standard(Geometry g) =>
++        !g.hasCustomAttributes &&
++        identical(g.vertexShader, baseShaderLibrary['UnskinnedVertex']);
++    if (!standard(base)) return false;
++    final bounds = base.localBounds;
++    for (final level in mesh.gpuLods) {
++      final g = level.geometry;
++      final box = g.localBounds;
++      if (bounds == null ||
++          box == null ||
++          !bounds.intersectsWithVector3(box.min) ||
++          !bounds.intersectsWithVector3(box.max) ||
++          !standard(g) ||
++          g.morphTargets != null ||
++          !g.drawsInstancesTogether ||
++          g.indirectDrawBuffer != null ||
++          g.drawElementCount == 0 ||
++          g.sourceWindingFlipped != base.sourceWindingFlipped) {
++        return false;
++      }
++    }
++    return true;
++  }
++
++  List<CulledInstances> encode(
++    gpu.CommandBuffer commands,
++    _Inputs inputs,
++    Float32List planes,
++    Matrix4 clip,
++    Vector3 eye,
++    Vector3 forward,
++    Size2D dimensions,
++    DepthRaster raster,
++    TransientTexturePool? pool,
++    InstanceVisibilityPass? visibility,
++    RenderItem item,
++  ) {
++    floats
++      ..setRange(0, 24, planes)
++      ..setAll(24, clip.storage)
++      ..setAll(40, eye.storage)
++      ..setAll(44, forward.storage)
++      ..[48] = dimensions.width
++      ..[49] = dimensions.height
++      ..[51] = raster.reversed ? -1 : 1;
++    for (final (i, draw) in draws.indexed) {
++      words[56 + i] = draw.geometry.drawElementCount;
++    }
++    words[61] = draws.length;
++    final material = mesh.material;
++    gpu.BufferView? depths;
++    if (mesh.gpuOcclusionCulling &&
++        pool != null &&
++        material.depthPrepassParticipates &&
++        !material.depthAlphaMasked &&
++        material.coverageSurfaceShader == null &&
++        material.depthBias == 0 &&
++        material.depthLayer == 0 &&
++        _DepthPyramid.supported(dimensions)) {
++      final pyramid = _pyramid ??= _DepthPyramid(
++        EngineComputeShaders.request()!['ReduceInstanceDepth']!,
++      );
++      if (_split(mesh)) {
++        if (visibility != null && (temporal || draws.length > 1)) {
++          return visibility._enqueue(commands, item, this, inputs, dimensions);
++        }
++        _dispatch(commands, inputs, 0, kernel.unusedDepth);
++        return draws;
++      }
++      final draw = draws.first;
++      final pipeline = tryResolvePipeline(
++        kernel.vertex,
++        pyramid.fragment,
++        vertexLayout: draw.idLayout,
++      );
++      if (pipeline != null) {
++        _dispatch(commands, inputs, 1, kernel.unusedDepth);
++        depths = pyramid.build(
++          commands,
++          pool,
++          pipeline,
++          draw,
++          material.renderCullMode,
++          raster,
++          clip,
++          eye,
++          forward,
++          dimensions,
++        );
++      }
++    }
++    _dispatch(
++      commands,
++      inputs,
++      depths == null ? 0 : 2,
++      depths ?? kernel.unusedDepth,
++    );
++    return draws;
++  }
++
++  void _dispatch(
++    gpu.CommandBuffer commands,
++    _Inputs inputs,
++    int mode,
++    gpu.BufferView depths, {
++    gpu.GpuComputePass? existingPass,
++  }) {
++    words[60] = 0;
++    words[62] = mode;
++    words[63] = _DepthPyramid.levelCount;
++    final reset = existingPass == null;
++    final indirect = _split(mesh) && gpu.supportsIndirectDispatch;
++    final pass = existingPass ?? gpu.createComputePass(commands);
++    try {
++      pass
++        ..bindPipeline(kernel.pipeline)
++        ..bindStorageBuffer(kernel.bounds, inputs.bounds)
++        ..bindStorageBuffer(kernel.ids, ids)
++        ..bindStorageBuffer(kernel.commands, arguments)
++        ..bindStorageBuffer(kernel.depths, depths)
++        // Do not bind the indirect argument buffer for writing in recovery.
++        ..bindStorageBuffer(
++          kernel.recovery,
++          reset && indirect ? recoveryDispatch : kernel.unusedDispatch,
++        );
++      if (reset) {
++        pass
++          ..bindUniform(
++            kernel.info,
++            uniformTransients.emplace(scratchBytesOf(words)),
++          )
++          ..dispatch(1);
++      }
++      words[60] = count;
++      pass.bindUniform(
++        kernel.info,
++        uniformTransients.emplace(scratchBytesOf(words)),
++      );
++      if (!reset && indirect) {
++        pass.dispatchIndirect(recoveryDispatch.buffer);
++      } else {
++        pass.dispatch((count + 63) ~/ 64);
++      }
++    } finally {
++      if (existingPass == null) pass.end();
++    }
++  }
++}
++
++// The occluder draw, reduction and final cull are consecutive on one queue.
++// Reuse the scratch levels across meshes and views, never across that boundary
++// as history. This also handles camera cuts and moving occluders.
++final class _DepthPyramid {
++  _DepthPyramid(gpu.Shader shader)
++    : reduce = gpu.createComputePipeline(shader),
++      levels = gpu.getStorageBufferSlot(shader, 'DepthLevels'),
++      source = shader.cachedUniformSlot('occluder_depth'),
++      info = shader.cachedUniformSlot('DepthLevelInfo');
++
++  static const levelCount = 5;
++  final fragment = baseShaderLibrary['LinearDepthFragment']!;
++  final gpu.GpuComputePipeline reduce;
++  final gpu.GpuStorageBufferSlot levels;
++  final gpu.UniformSlot source, info;
++  final _sampler = gpu.SamplerOptions();
++  final _axis = Float32List(4);
++  final _params = Uint32List(8);
++  late final _mapping = Float32List.view(_params.buffer);
++  gpu.BufferView? _scratch;
++
++  static bool supported(Size2D size) {
++    final limits = gpu.computeLimits;
++    return !size.isEmpty &&
++        size.width == size.width.toInt() &&
++        size.height == size.height.toInt() &&
++        size.width <= 8192 &&
++        size.height <= 8192 &&
++        limits.maxWorkgroupSize.$2 >= 8 &&
++        limits.maxSharedMemoryBytes >= 256 &&
++        size.width <= 32 * limits.maxWorkgroupCount.$1 &&
++        size.height <= 32 * limits.maxWorkgroupCount.$2;
++  }
++
++  gpu.BufferView build(
++    gpu.CommandBuffer commands,
++    TransientTexturePool pool,
++    gpu.RenderPipeline pipeline,
++    CulledInstances draw,
++    gpu.CullMode cullMode,
++    DepthRaster raster,
++    Matrix4 clip,
++    Vector3 eye,
++    Vector3 forward,
++    Size2D size,
++  ) {
++    final w = size.width.toInt(), h = size.height.toInt();
++    final color = pool.acquireScoped(
++      TransientTextureDescriptor.color(
++        width: w,
++        height: h,
++        format: gpu.PixelFormat.r32Float,
++        debugName: 'instance_occluders',
++      ),
++    );
++    final depth = pool.acquireScoped(
++      TransientTextureDescriptor(
++        width: w,
++        height: h,
++        format: raster.depthStencilFormat,
++        storageMode: gpu.StorageMode.deviceTransient,
++        enableShaderReadUsage: false,
++        debugName: 'instance_depth',
++      ),
++    );
++    try {
++      final pass = commands.createRenderPass(
++        gpu.RenderTarget.singleColor(
++          gpu.ColorAttachment(texture: color, clearValue: Vector4.all(1e30)),
++          depthStencilAttachment: gpu.DepthStencilAttachment(
++            texture: depth,
++            depthClearValue: raster.clearDepth,
++            depthStoreAction: gpu.StoreAction.dontCare,
++          ),
++        ),
++      );
++      pass
++        ..bindPipeline(pipeline)
++        ..setDepthWriteEnable(true)
++        ..setDepthCompareOperation(raster.nearerOrEqual)
++        ..setColorBlendEnable(false)
++        ..setPrimitiveType(draw.geometry.primitiveType)
++        ..setCullMode(cullMode)
++        ..setWindingOrder(
++          draw.flipped
++              ? gpu.WindingOrder.clockwise
++              : gpu.WindingOrder.counterClockwise,
++        );
++      draw.geometry.bindGeometryBuffers(pass);
++      setCurrentDrawDepthOffset(raster, 0, 0);
++      bindUnskinnedFrameInfo(
++        pass,
++        uniformTransients,
++        draw.idShader!,
++        clip,
++        eye,
++      );
++      _axis.setAll(0, forward.storage);
++      pass.bindUniform(
++        fragment.cachedUniformSlot('DepthInfo'),
++        uniformTransients.emplace(scratchBytesOf(_axis)),
++      );
++      draw.bindInstances(pass);
++      draw.geometry.drawIndirect(pass, draw.arguments);
++      return _reduce(commands, color, w, h);
++    } finally {
++      pool.releaseScoped(depth);
++      pool.releaseScoped(color);
++    }
++  }
++
++  gpu.BufferView _reduce(
++    gpu.CommandBuffer commands,
++    gpu.Texture color,
++    int w,
++    int h, {
++    bool reversed = false,
++    _VisibilityHistory? history,
++    gpu.GpuComputePass? existingPass,
++  }) {
++    var length = 0, x = w, y = h;
++    for (var i = 0; i < levelCount; i++) {
++      x = (x + 1) ~/ 2;
++      y = (y + 1) ~/ 2;
++      length += x * y;
++    }
++    final existing = history == null ? _scratch : history.levels;
++    final outputLevels =
++        existing != null &&
++            existing.buffer.isValid &&
++            existing.lengthInBytes >= length * 4
++        ? existing
++        : CulledInstances._output(length * 4);
++    if (history == null) _scratch = outputLevels;
++    _params[0] = w;
++    _params[1] = h;
++    _mapping[4] = reversed ? -1 : 1;
++    final pass = existingPass ?? gpu.createComputePass(commands);
++    try {
++      pass
++        ..bindPipeline(reduce)
++        ..bindStorageBuffer(levels, outputLevels)
++        ..bindTexture(source, color, sampler: _sampler)
++        ..bindUniform(info, uniformTransients.emplace(scratchBytesOf(_params)))
++        ..dispatch((w + 31) ~/ 32, (h + 31) ~/ 32);
++    } finally {
++      if (existingPass == null) pass.end();
++    }
++    return outputLevels;
++  }
++}
+diff --git a/packages/scene3d/lib/src/render/render_pass_compat.dart b/packages/scene3d/lib/src/render/render_pass_compat.dart
+index 98066a8..4008e38 100644
+--- a/packages/scene3d/lib/src/render/render_pass_compat.dart
++++ b/packages/scene3d/lib/src/render/render_pass_compat.dart
+@@ -18,7 +18,7 @@ void bindIndexBufferCompat(
+   int indexCount,
+ ) => pass.bindIndexBuffer(bufferView, indexType);
+ 
+-// Every engine draw funnels through these two, so the frame counters are
++// Engine draws funnel through these helpers, so the frame counters are
+ // kept here rather than in each encoder.
+ void _countDraw(int vertexCount, int instanceCount, {required bool indexed}) {
+   activeRenderCounters.draws++;
+@@ -27,6 +27,24 @@ void _countDraw(int vertexCount, int instanceCount, {required bool indexed}) {
+   activeDrawRecorder?.onDraw(vertexCount, instanceCount, indexed: indexed);
+ }
+ 
++/// An indirect draw has no host-visible instance count. Record its element
++/// count with zero known instances and keep its draw counter separate.
++void drawIndirectCompat(
++  gpu.RenderPass pass,
++  gpu.DeviceBuffer arguments,
++  int elementCount, {
++  required bool indexed,
++  int offsetInBytes = 0,
++}) {
++  _countDraw(elementCount, 0, indexed: indexed);
++  activeRenderCounters.indirectDraws++;
++  if (indexed) {
++    gpu.drawIndexedIndirectPass(pass, arguments, offsetInBytes: offsetInBytes);
++  } else {
++    gpu.drawIndirectPass(pass, arguments, offsetInBytes: offsetInBytes);
++  }
++}
++
+ void drawCompat(gpu.RenderPass pass, int vertexCount, {int instanceCount = 1}) {
+   _countDraw(vertexCount, instanceCount, indexed: false);
+   pass.draw(vertexCount, instanceCount: instanceCount);
+diff --git a/packages/scene3d/lib/src/render/render_scene.dart b/packages/scene3d/lib/src/render/render_scene.dart
+index 364d027..73e34ac 100644
+--- a/packages/scene3d/lib/src/render/render_scene.dart
++++ b/packages/scene3d/lib/src/render/render_scene.dart
+@@ -330,6 +330,15 @@ class RenderItem {
+   /// Whether each instance is culled after this item's aggregate BVH test.
+   bool cullInstances = false;
+ 
++  /// Requests compute compaction for eligible color draws.
++  bool gpuCullInstances = false;
++
++  /// Changes on every repack, including parent motion and geometry edits
++  /// that do not change the mesh's instance revision.
++  int instanceDataVersion = 0;
++
++  Float32List? get instanceWorldBounds => _instanceWorldBounds;
++
+   /// Whether translucent instances are sorted back to front within this item.
+   bool sortTransparentInstances = true;
+ 
+@@ -359,6 +368,7 @@ class RenderItem {
+   /// instance layout, only the dirty index spans are repacked.
+   @internal
+   void refreshInstanceData({List<({int start, int end})>? dirtyRanges}) {
++    instanceDataVersion++;
+     _depthFitInstanceBounds = null;
+     final instances = instanceTransforms;
+     final bounds = geometry.localBounds;
+diff --git a/packages/scene3d/lib/src/render/render_stats.dart b/packages/scene3d/lib/src/render/render_stats.dart
+index 24ef65c..958bf1b 100644
+--- a/packages/scene3d/lib/src/render/render_stats.dart
++++ b/packages/scene3d/lib/src/render/render_stats.dart
+@@ -21,17 +21,31 @@ class RenderCounters {
+   /// Draw calls issued (instanced draws count once).
+   int draws = 0;
+ 
+-  /// Instances drawn across all draw calls.
++  /// Draws whose instance counts stay on the GPU. Included in [draws]
++  /// but excluded from [instances] and [vertices].
++  int indirectDraws = 0;
++
++  /// Indirect draws reading compacted IDs, including occluder draws.
++  int instanceIdDraws = 0;
++
++  /// Opaque passes split to build a hierarchy from scene depth.
++  int instanceDepthSplits = 0;
++
++  /// Instances drawn across direct draw calls.
+   int instances = 0;
+ 
+   /// Vertices (or indices, for indexed draws) processed, multiplied by the
+-  /// instance count.
++  /// instance count, for direct draws.
+   int vertices = 0;
+ 
+   /// Render items the pass considered, including hidden ones and the whole
+   /// BVH subtrees the frustum rejected.
+   int submitted = 0;
+ 
++  /// CPU time walking the scene pass and submitting visible items for batching.
++  /// This is part of pass time and excludes the subsequent draw flush.
++  int traversalMicros = 0;
++
+   /// Items a frustum test rejected: a BVH subtree skipped whole, or the
+   /// encoder's per-instance culling.
+   int culled = 0;
+@@ -57,9 +71,13 @@ class RenderCounters {
+ 
+   void reset() {
+     draws = 0;
++    indirectDraws = 0;
++    instanceIdDraws = 0;
++    instanceDepthSplits = 0;
+     instances = 0;
+     vertices = 0;
+     submitted = 0;
++    traversalMicros = 0;
+     culled = 0;
+     layerMasked = 0;
+     pipelineRejected = 0;
+@@ -71,9 +89,13 @@ class RenderCounters {
+ 
+   void copyFrom(RenderCounters other) {
+     draws = other.draws;
++    indirectDraws = other.indirectDraws;
++    instanceIdDraws = other.instanceIdDraws;
++    instanceDepthSplits = other.instanceDepthSplits;
+     instances = other.instances;
+     vertices = other.vertices;
+     submitted = other.submitted;
++    traversalMicros = other.traversalMicros;
+     culled = other.culled;
+     layerMasked = other.layerMasked;
+     pipelineRejected = other.pipelineRejected;
+@@ -86,9 +108,13 @@ class RenderCounters {
+   /// Sets this to `now - start`.
+   void setDelta(RenderCounters start, RenderCounters now) {
+     draws = now.draws - start.draws;
++    indirectDraws = now.indirectDraws - start.indirectDraws;
++    instanceIdDraws = now.instanceIdDraws - start.instanceIdDraws;
++    instanceDepthSplits = now.instanceDepthSplits - start.instanceDepthSplits;
+     instances = now.instances - start.instances;
+     vertices = now.vertices - start.vertices;
+     submitted = now.submitted - start.submitted;
++    traversalMicros = now.traversalMicros - start.traversalMicros;
+     culled = now.culled - start.culled;
+     layerMasked = now.layerMasked - start.layerMasked;
+     pipelineRejected = now.pipelineRejected - start.pipelineRejected;
+@@ -100,9 +126,13 @@ class RenderCounters {
+ 
+   Map<String, int> toJson() => {
+     'draws': draws,
++    'indirectDraws': indirectDraws,
++    'instanceIdDraws': instanceIdDraws,
++    'instanceDepthSplits': instanceDepthSplits,
+     'instances': instances,
+     'vertices': vertices,
+     'submitted': submitted,
++    'traversalMicros': traversalMicros,
+     'culled': culled,
+     'layerMasked': layerMasked,
+     'pipelineRejected': pipelineRejected,
+diff --git a/packages/scene3d/lib/src/render/scene_pass.dart b/packages/scene3d/lib/src/render/scene_pass.dart
+index 3f5bbae..63b6c08 100644
+--- a/packages/scene3d/lib/src/render/scene_pass.dart
++++ b/packages/scene3d/lib/src/render/scene_pass.dart
+@@ -20,6 +20,7 @@ import 'package:scene3d/src/render/render_pass_compat.dart';
+ import 'package:scene3d/src/render/depth_prepass.dart';
+ import 'package:scene3d/src/render/display_referred_pass.dart';
+ import 'package:scene3d/src/render/irradiance_field.dart';
++import 'package:scene3d/src/render/instance_culling.dart';
+ import 'package:scene3d/src/render/render_graph.dart';
+ import 'package:scene3d/src/render/render_layers.dart';
+ import 'package:scene3d/src/render/render_profile.dart';
+@@ -318,30 +319,7 @@ class ScenePass extends RenderGraphPass {
+             attachmentKey: attachmentKey,
+           ),
+         );
+-    // Depth must outlive the render pass that wrote it whenever a later pass
+-    // re-attaches it: a capture splits the scene across passes, and the
+-    // display-referred layer draws in a pass of its own. Tile-transient
+-    // storage does not survive that, so those cases take device memory.
+-    // Shader-read usage is a separate question and only the capture path
+-    // samples it.
+-    final keepDepth = capture || _displayReferredLayer;
+     final subPrefix = _isSubScene ? 'sub_' : '';
+-    final gpu.Texture? depth = _disableDepth
+-        ? null
+-        : (_externalDepth ??
+-              context.texturePool.acquire(
+-                TransientTextureDescriptor(
+-                  width: width,
+-                  height: height,
+-                  format: depthRasterOf(_camera).depthStencilFormat,
+-                  sampleCount: _enableMsaa ? 4 : 1,
+-                  storageMode: keepDepth
+-                      ? gpu.StorageMode.devicePrivate
+-                      : gpu.StorageMode.deviceTransient,
+-                  enableShaderReadUsage: capture,
+-                  debugName: '${subPrefix}scene_depth',
+-                ),
+-              ));
+     // Screen-reading translucent batches alternate between these targets so
+     // each batch can sample the fully composed color behind it.
+     final alternateColor = capture
+@@ -391,22 +369,6 @@ class ScenePass extends RenderGraphPass {
+       colorAttachment.resolveTexture = hdrColor;
+       colorAttachment.storeAction = gpu.StoreAction.multisampleResolve;
+     }
+-    final target = gpu.RenderTarget.singleColor(
+-      colorAttachment,
+-      depthStencilAttachment: depth == null
+-          ? null
+-          : gpu.DepthStencilAttachment(
+-              texture: depth,
+-              depthLoadAction: _loadExternalDepth
+-                  ? gpu.LoadAction.load
+-                  : gpu.LoadAction.clear,
+-              depthClearValue: depthRasterOf(_camera).clearDepth,
+-              depthStoreAction: keepDepth || _externalDepth != null
+-                  ? gpu.StoreAction.store
+-                  : gpu.StoreAction.dontCare,
+-            ),
+-    );
+-
+     final shadowAtlasTexture = context.blackboard.get<gpu.Texture>(
+       kShadowMapBlackboardKey,
+     );
+@@ -537,29 +499,18 @@ class ScenePass extends RenderGraphPass {
+     );
+ 
+     final commandBuffer = context.beginCommandBuffer();
+-    final renderPass = commandBuffer.createRenderPass(target);
+-
+-    // Draw the background first, behind the geometry. It writes no depth, so
+-    // the opaque phase (depth-tested against the cleared far value) draws
+-    // over it; the encoder constructor below re-asserts the opaque state.
+-    final skybox = _skybox;
+-    if (skybox != null) {
+-      encodeSkybox(
+-        renderPass,
+-        context.transientsBuffer,
+-        skybox,
+-        _environmentMap,
+-        _environmentIntensity,
+-        _environmentTransform,
+-        _camera,
+-        _dimensions,
+-        environmentMapB: _environmentMapB,
+-        environmentBlend: _environmentBlend,
+-      );
+-    }
+-
++    final visibility =
++        !_enableMsaa &&
++            !_disableDepth &&
++            _externalDepth == null &&
++            gpu.gpuBackendName == 'zero_scene_metal' &&
++            gpu.supportsCompute
++        ? InstanceVisibilityPass(
++            _camera is ViewportBoundCamera ? _camera.inner : _camera,
++          )
++        : null;
+     final encoder = SceneEncoder(
+-      renderPass,
++      commandBuffer,
+       context.transientsBuffer,
+       _camera,
+       _dimensions,
+@@ -572,6 +523,10 @@ class ScenePass extends RenderGraphPass {
+       debugView: _debugView,
+       primaryView: _primaryView,
+       cullingFrustum: _cullingFrustum,
++      visibility: visibility,
++      occlusionPool: !_enableMsaa && !_disableDepth
++          ? context.texturePool
++          : null,
+     );
+     final excluded = _excludeNodes;
+     void submitItem(RenderItem item) {
+@@ -581,7 +536,7 @@ class ScenePass extends RenderGraphPass {
+       encoder.submit(item);
+     }
+ 
+-    final cullWatch = profileRendering ? (Stopwatch()..start()) : null;
++    final cullWatch = Stopwatch()..start();
+     if (_includeOffscreen) {
+       for (final item in _renderScene.items) {
+         submitItem(item);
+@@ -597,7 +552,95 @@ class ScenePass extends RenderGraphPass {
+       activeRenderCounters.submitted += rejected;
+       activeRenderCounters.culled += rejected;
+     }
+-    cullWatch?.stop();
++    cullWatch.stop();
++    activeRenderCounters.traversalMicros += cullWatch.elapsedMicroseconds;
++
++    final split = visibility != null && visibility.pending.isNotEmpty;
++    // Depth must outlive the render pass that wrote it whenever a later pass
++    // re-attaches it: a capture splits the scene across passes, and the
++    // display-referred layer draws in a pass of its own. Tile-transient
++    // storage does not survive that, so those cases take device memory.
++    // A split opaque pass samples this depth once for the whole view.
++    final keepDepth = capture || _displayReferredLayer || split;
++    final gpu.Texture? depth = _disableDepth
++        ? null
++        : (_externalDepth ??
++              context.texturePool.acquire(
++                TransientTextureDescriptor(
++                  width: width,
++                  height: height,
++                  format: depthRasterOf(_camera).depthStencilFormat,
++                  sampleCount: _enableMsaa ? 4 : 1,
++                  storageMode: keepDepth
++                      ? gpu.StorageMode.devicePrivate
++                      : gpu.StorageMode.deviceTransient,
++                  enableShaderReadUsage: capture || split,
++                  debugName: '${subPrefix}scene_depth',
++                ),
++              ));
++    final target = gpu.RenderTarget.singleColor(
++      colorAttachment,
++      depthStencilAttachment: depth == null
++          ? null
++          : gpu.DepthStencilAttachment(
++              texture: depth,
++              depthLoadAction: _loadExternalDepth
++                  ? gpu.LoadAction.load
++                  : gpu.LoadAction.clear,
++              depthClearValue: depthRasterOf(_camera).clearDepth,
++              depthStoreAction: keepDepth || _externalDepth != null
++                  ? gpu.StoreAction.store
++                  : gpu.StoreAction.dontCare,
++            ),
++    );
++
++    var renderPass = commandBuffer.createRenderPass(target);
++
++    // Draw the background first, behind the geometry. It writes no depth, so
++    // the opaque phase (depth-tested against the cleared far value) draws
++    // over it; the encoder below re-asserts the opaque state.
++    final skybox = _skybox;
++    if (skybox != null) {
++      encodeSkybox(
++        renderPass,
++        context.transientsBuffer,
++        skybox,
++        _environmentMap,
++        _environmentIntensity,
++        _environmentTransform,
++        _camera,
++        _dimensions,
++        environmentMapB: _environmentMapB,
++        environmentBlend: _environmentBlend,
++      );
++    }
++
++    encoder.beginOpaque(renderPass);
++    if (split) {
++      encoder.flushOpaque();
++      visibility.refine(
++        commandBuffer,
++        depth!,
++        encoder.cameraTransform,
++        depthRasterOf(_camera).reversed,
++      );
++      renderPass = commandBuffer.createRenderPass(
++        gpu.RenderTarget.singleColor(
++          gpu.ColorAttachment(
++            texture: hdrColor,
++            loadAction: gpu.LoadAction.load,
++          ),
++          depthStencilAttachment: gpu.DepthStencilAttachment(
++            texture: depth,
++            depthLoadAction: gpu.LoadAction.load,
++            depthStoreAction: capture || _displayReferredLayer
++                ? gpu.StoreAction.store
++                : gpu.StoreAction.dontCare,
++          ),
++        ),
++      );
++      encoder.resumeOpaque(renderPass);
++    }
+ 
+     if (!capture || !encoder.hasPendingSceneColorReaders) {
+       final flushWatch = profileRendering ? (Stopwatch()..start()) : null;
+@@ -615,7 +658,7 @@ class ScenePass extends RenderGraphPass {
+       flushWatch?.stop();
+       if (profileRendering) {
+         _recordProfile(
+-          cullWatch!.elapsedMicroseconds,
++          cullWatch.elapsedMicroseconds,
+           flushWatch!.elapsedMicroseconds,
+         );
+       }
+@@ -798,7 +841,7 @@ class ScenePass extends RenderGraphPass {
+     flushWatch?.stop();
+     if (profileRendering) {
+       _recordProfile(
+-        cullWatch?.elapsedMicroseconds ?? 0,
++        cullWatch.elapsedMicroseconds,
+         flushWatch?.elapsedMicroseconds ?? 0,
+       );
+     }
+diff --git a/packages/scene3d/lib/src/scene_encoder.dart b/packages/scene3d/lib/src/scene_encoder.dart
+index e2064c7..bbddcfa 100644
+--- a/packages/scene3d/lib/src/scene_encoder.dart
++++ b/packages/scene3d/lib/src/scene_encoder.dart
+@@ -28,8 +28,10 @@ import 'package:scene3d/src/render/draw_recorder.dart';
+ import 'package:scene3d/src/mesh_draw.dart';
+ import 'package:scene3d/src/render/mesh_draw_selection.dart';
+ import 'package:scene3d/src/render/instance_packing.dart';
++import 'package:scene3d/src/render/instance_culling.dart';
+ import 'package:scene3d/src/render/lod.dart';
+ import 'package:scene3d/src/render/render_scene.dart';
++import 'package:scene3d/src/render/render_graph.dart' show TransientTexturePool;
+ import 'package:scene3d/src/render/render_profile.dart';
+ import 'package:scene3d/src/render/render_stats.dart';
+ import 'package:scene3d/src/render/viewport_camera.dart';
+@@ -63,6 +65,9 @@ base class _OpaqueRecord implements OpaqueBatchRecord {
+   RenderItem get item => _item!;
+   @override
+   bool get hasDrawSelector => hasMeshDrawSelector(item);
++  CulledInstances? indirect;
++  @override
++  bool get hasIndirectDraw => indirect != null;
+   // The geometry and material to draw, which differ from the item's own when
+   // a level of detail was selected.
+   Geometry? _geometry;
+@@ -127,6 +132,7 @@ base class _OpaqueRecord implements OpaqueBatchRecord {
+   Object? get morphWeights => item.morphWeights;
+ 
+   void release() {
++    indirect = null;
+     _item = null;
+     _geometry = null;
+     _material = null;
+@@ -753,13 +759,18 @@ void drawOrRejectPipeline(
+   gpu.RenderPipeline? pipeline, {
+   int instanceCount = 1,
+   Material? material,
++  gpu.BufferView? indirect,
+ }) {
+   // While a warm-up holds unready pipelines, the backend may put this draw
+   // off to build its pipeline without stalling the frame.
+   final deferrable = _holdingUnready && pipeline != null;
+   if (deferrable) gpu.deferUnbuiltPipelines = true;
+   try {
+-    geometry.draw(pass, instanceCount: instanceCount);
++    if (indirect != null) {
++      geometry.drawIndirect(pass, indirect);
++    } else {
++      geometry.draw(pass, instanceCount: instanceCount);
++    }
+   } on gpu.PipelinePending {
+     if (pipeline == null) rethrow;
+     _heldPipelines.add(pipeline);
+@@ -841,7 +852,7 @@ base class SceneEncoder {
+   int _opaqueSortMicros = 0;
+   int _opaqueEncodeMicros = 0;
+ 
+-  /// Creates an encoder that records into [renderPass], allocating
++  /// Creates an encoder that records into [_commands], allocating
+   /// transient uniforms from [transientsBuffer].
+   ///
+   /// `dimensions` is the viewport size used to derive the camera's view
+@@ -849,7 +860,7 @@ base class SceneEncoder {
+   /// lights, passed to each material's `bind`. The render pass is
+   /// configured for the opaque phase (depth writes on, blending off).
+   SceneEncoder(
+-    gpu.RenderPass renderPass,
++    this._commands,
+     TransientWriter transientsBuffer,
+     this._camera,
+     this._dimensions,
+@@ -862,8 +873,9 @@ base class SceneEncoder {
+     DebugViewFrame? debugView,
+     bool primaryView = true,
+     Frustum? cullingFrustum,
+-  }) : _renderPass = renderPass,
+-       _transientsBuffer = transientsBuffer,
++    this.occlusionPool,
++    this.visibility,
++  }) : _transientsBuffer = transientsBuffer,
+        _debugView = debugView,
+        _primaryView = primaryView {
+     currentSceneEncoderViewport = _dimensions;
+@@ -881,13 +893,30 @@ base class SceneEncoder {
+     // their highest-detail level.
+     final projection = ProjectionParams.of(_camera.projection, _dimensions);
+     _lodProjection = projection.scaleY > 0.0 ? projection : null;
++  }
+ 
+-    // Begin the opaque phase.
++  /// Open the color pass after submit has encoded visibility dispatches.
++  void beginOpaque(gpu.RenderPass pass) {
++    _renderPass = pass;
+     _renderPass.setDepthWriteEnable(true);
+     _renderPass.setColorBlendEnable(false);
+     _renderPass.setDepthCompareOperation(_raster.nearerOrEqual);
+   }
+ 
++  final InstanceVisibilityPass? visibility;
++  final TransientTexturePool? occlusionPool;
++
++  /// Finish deferred instance buckets before any translucent work.
++  void resumeOpaque(gpu.RenderPass pass) {
++    beginOpaque(pass);
++    invalidateBoundState();
++    for (final (item, draws) in visibility!.pending) {
++      for (final draw in draws) {
++        _record(item, draw.geometry, item.material, 1.0, indirect: draw);
++      }
++    }
++  }
++
+   final Camera _camera;
+   late final Vector3 _cameraPosition;
+   late final Vector3 _cameraForward;
+@@ -964,7 +993,8 @@ base class SceneEncoder {
+   final List<Plane> _cullingPlanes;
+   final bool _cullInstances;
+   // Not final because opaque and translucent draws can use separate passes.
+-  gpu.RenderPass _renderPass;
++  final gpu.CommandBuffer _commands;
++  late gpu.RenderPass _renderPass;
+   final TransientWriter _transientsBuffer;
+   // The view-projection draws rasterize with (see DepthRaster); culling uses
+   // [frustum], built from the standard mapping.
+@@ -1050,7 +1080,23 @@ base class SceneEncoder {
+       activeDrawRecorder?.onSkip(item, DrawSkipReason.layerMasked);
+       return;
+     }
+-    if (_cullInstances) {
++    final indirect =
++        _cullInstances && item.gpuCullInstances && _cullingPlanes.isEmpty
++        ? InstanceCulling.encode(
++            _commands,
++            item,
++            frustum,
++            clip: _cameraTransform,
++            eye: _cameraPosition,
++            forward: _cameraForward,
++            dimensions: _dimensions,
++            raster: _raster,
++            allowIds: _debugView == null && item.debugView == null,
++            occlusionPool: occlusionPool,
++            visibility: visibility,
++          )
++        : null;
++    if (_cullInstances && indirect == null) {
+       if (!item.cullVisibleInstances(frustum, _cullingPlanes)) {
+         activeRenderCounters.culled++;
+         activeDrawRecorder?.onSkip(item, DrawSkipReason.frustumCulled);
+@@ -1078,7 +1124,13 @@ base class SceneEncoder {
+       }
+       return;
+     }
+-    _record(item, item.geometry, item.material, 1.0);
++    if (indirect == null) {
++      _record(item, item.geometry, item.material, 1.0);
++    } else {
++      for (final draw in indirect) {
++        _record(item, draw.geometry, item.material, 1.0, indirect: draw);
++      }
++    }
+   }
+ 
+   // What the last recorded draw resolved, for the next draw of the same mesh.
+@@ -1095,8 +1147,9 @@ base class SceneEncoder {
+     RenderItem item,
+     Geometry geometry,
+     Material material,
+-    double fade,
+-  ) {
++    double fade, {
++    CulledInstances? indirect,
++  }) {
+     // Whether the node receives shadows decides whether the draw needs the
+     // shadow features, so it must reach the material before the shader pick.
+     material.drawReceivesShadows = item.receivesShadows;
+@@ -1109,7 +1162,8 @@ base class SceneEncoder {
+     final gpu.RenderPipeline? pipeline;
+     // A run of draws of one mesh picks the same shaders, layout and pipeline
+     // every time, so the draw after the first reuses what it found.
+-    if (identical(geometry, _lastGeometry) &&
++    if (indirect?.idShader == null &&
++        identical(geometry, _lastGeometry) &&
+         identical(material, _lastMaterial) &&
+         item.receivesShadows == _lastReceivesShadows &&
+         fallback == _lastFallback) {
+@@ -1125,17 +1179,20 @@ base class SceneEncoder {
+         return;
+       }
+       materialVertex = material.vertexShaderForGeometry(geometry);
+-      final vertexShader = materialVertex ?? geometry.vertexShader;
++      final vertexShader =
++          indirect?.idShader ?? materialVertex ?? geometry.vertexShader;
+       final fragmentShader = fallback
+           ? _debugFallbackShader
+           : material.fragmentShaderForLighting(_lighting);
+       // A material declaring `instance_attributes` widens the instance-rate
+       // slot, and its custom vertex `attributes` pick the geometry streams,
+       // so the pipeline depends on the material as well as the geometry.
+-      final vertexLayout = geometry.instancedVertexLayoutFor(
+-        material.instanceAttributes,
+-        material.vertexAttributesFor(materialVertex),
+-      );
++      final vertexLayout =
++          indirect?.idLayout ??
++          geometry.instancedVertexLayoutFor(
++            material.instanceAttributes,
++            material.vertexAttributesFor(materialVertex),
++          );
+       pipeline =
+           cachedRenderPipeline(vertexShader, fragmentShader, vertexLayout) ??
+           _resolveRecordPipeline(
+@@ -1146,7 +1203,7 @@ base class SceneEncoder {
+             geometry,
+           );
+       // A pipeline that was put off or refused is asked for again.
+-      if (pipeline != null) {
++      if (pipeline != null && indirect?.idShader == null) {
+         _lastGeometry = geometry;
+         _lastMaterial = material;
+         _lastReceivesShadows = item.receivesShadows;
+@@ -1206,7 +1263,7 @@ base class SceneEncoder {
+           coveragePipeline,
+           identityHashCode(pipeline),
+           item.windingFor(geometry),
+-        ),
++        )..indirect = indirect,
+       );
+       return;
+     }
+@@ -1808,6 +1865,7 @@ base class SceneEncoder {
+     Geometry geometry,
+     Material material, {
+     int instanceCount = 1,
++    gpu.BufferView? indirect,
+   }) {
+     if (profileRendering) {
+       _encodedDraws++;
+@@ -1818,6 +1876,7 @@ base class SceneEncoder {
+       geometry,
+       _boundPipeline,
+       instanceCount: instanceCount,
++      indirect: indirect,
+       material: material,
+     );
+   }
+@@ -2011,6 +2070,7 @@ base class SceneEncoder {
+     List<Vector4> colors,
+     bool windingFlipped,
+     double fade, {
++    CulledInstances? indirect,
+     List<bool>? instanceWindingFlipped,
+     List<int>? instanceIndices,
+     Vector3? sortBackToFrontFrom,
+@@ -2041,6 +2101,7 @@ base class SceneEncoder {
+           windingFlipped,
+           fade,
+           instanceWindingFlipped: instanceWindingFlipped,
++          indirect: indirect,
+           instanceIndices: instanceIndices,
+           sortBackToFrontFrom: sortBackToFrontFrom,
+           packedWorldData: packedWorldData,
+@@ -2076,6 +2137,7 @@ base class SceneEncoder {
+         windingFlipped,
+         fade,
+         instanceWindingFlipped: instanceWindingFlipped,
++        indirect: indirect,
+         instanceIndices: instanceIndices,
+         sortBackToFrontFrom: sortBackToFrontFrom,
+         packedWorldData: packedWorldData,
+@@ -2101,6 +2163,7 @@ base class SceneEncoder {
+     List<Vector4> colors,
+     bool windingFlipped,
+     double fade, {
++    CulledInstances? indirect,
+     List<bool>? instanceWindingFlipped,
+     List<int>? instanceIndices,
+     Vector3? sortBackToFrontFrom,
+@@ -2164,7 +2227,28 @@ base class SceneEncoder {
+       return;
+     }
+ 
+-    _bindGeometry(geometry, nodeTransform, material, materialVertex);
++    _bindGeometry(
++      geometry,
++      nodeTransform,
++      material,
++      indirect?.idShader ?? materialVertex,
++    );
++    if (indirect != null) {
++      indirect.bindInstances(_renderPass);
++      _setWindingOrder(
++        indirect.flipped
++            ? gpu.WindingOrder.clockwise
++            : gpu.WindingOrder.counterClockwise,
++      );
++      // Keep the unknown visible count out of CPU totals.
++      _drawGeometry(
++        geometry,
++        material,
++        instanceCount: 0,
++        indirect: indirect.arguments,
++      );
++      return;
++    }
+     if (sortBackToFrontFrom == null &&
+         allInstances &&
+         packedWorldData != null &&
+@@ -2524,6 +2608,7 @@ base class SceneEncoder {
+         record.windingFlipped,
+         fade,
+         instanceWindingFlipped: item.instanceWindingFlipped,
++        indirect: record.indirect,
+         instanceIndices: item.visibleInstanceIndices,
+         packedWorldData: record.windingFlipped == item.windingFlipped
+             ? item.instanceWorldData
+diff --git a/packages/scene3d/shaders/compute.shaderbundle.json b/packages/scene3d/shaders/compute.shaderbundle.json
+index 38405c1..7b7f965 100644
+--- a/packages/scene3d/shaders/compute.shaderbundle.json
++++ b/packages/scene3d/shaders/compute.shaderbundle.json
+@@ -1,4 +1,20 @@
+ {
++  "InstanceIdVertex": {
++    "type": "vertex",
++    "file": "shaders/flutter_scene_instance_id.vert"
++  },
++  "CullInstanceIds": {
++    "type": "compute",
++    "file": "shaders/flutter_scene_cull_instance_ids.comp"
++  },
++  "ReduceInstanceDepth": {
++    "type": "compute",
++    "file": "shaders/flutter_scene_reduce_instance_depth.comp"
++  },
++  "CullInstances": {
++    "type": "compute",
++    "file": "shaders/flutter_scene_cull_instances.comp"
++  },
+   "SkinVertices": {
+     "type": "compute",
+     "file": "shaders/flutter_scene_skin_vertices.comp"
+diff --git a/packages/scene3d/shaders/flutter_scene_cull_instance_ids.comp b/packages/scene3d/shaders/flutter_scene_cull_instance_ids.comp
+new file mode 100644
+index 0000000..f6268c1
+--- /dev/null
++++ b/packages/scene3d/shaders/flutter_scene_cull_instance_ids.comp
+@@ -0,0 +1,163 @@
++// One output range per detail level, each large enough for every candidate.
++// The ranges feed a uint instance-rate vertex attribute directly.
++layout(local_size_x = 64) in;
++layout(std430, binding = 0) readonly buffer InstanceBounds { float data[]; } bounds;
++layout(std430, binding = 1) buffer InstanceIds { uint data[]; } ids;
++layout(std430, binding = 2) buffer InstanceCommands { uint words[]; } args;
++layout(std430, binding = 3) readonly buffer DepthLevels { float data[]; } levels;
++layout(std430, binding = 4) buffer RecoveryDispatch { uint groups[]; } recovery;
++uniform InstanceIdInfo {
++  vec4 planes[6];
++  mat4 clip;
++  vec4 eye;
++  vec4 forward_axis;
++  // Width, height, previous and current device depth signs (+1 standard,
++  // -1 reversed, 0 when there is no history).
++  vec4 viewport;
++  vec4 thresholds;
++  uvec4 elements;
++  // Candidate count (zero resets), level count, mode, depth level count.
++  uvec4 params;
++  mat4 previous_clip;
++} info;
++
++// Require every tile overlapping the conservative screen rectangle to be
++// closer than the nearest possible point of the world-space box.
++bool Hidden(vec2 lo, vec2 hi, float nearest) {
++  vec2 last = info.viewport.xy - 1.0;
++  uvec2 a = uvec2(clamp(floor(lo - 1.0), vec2(0), last));
++  uvec2 b = uvec2(clamp(ceil(hi + 1.0), vec2(0), last));
++  uvec2 size = uvec2(info.viewport.xy);
++  uint offset = 0u;
++  for (uint level = 0u; level < info.params.w; ++level) {
++    a /= 2u;
++    b /= 2u;
++    size = (size + 1u) / 2u;
++    if (all(lessThanEqual(b - a, uvec2(3u)))) {
++      for (uint y = a.y; y <= b.y; ++y) {
++        for (uint x = a.x; x <= b.x; ++x) {
++          float z = levels.data[offset + y * size.x + x];
++          if (!(z < nearest - max(0.000001, abs(nearest) * 0.00001))) return false;
++        }
++      }
++      return true;
++    }
++    offset += size.x * size.y;
++  }
++  return false;
++}
++
++// A signed device depth increases away from the camera under both mappings.
++// The range of clip.w is positive for any box eligible for rejection.
++bool Occluded(mat4 clip, float sign_z, vec3 center, vec3 radius) {
++  vec4 c = clip * vec4(center, 1.0);
++  vec4 r = abs(clip[0]) * radius.x + abs(clip[1]) * radius.y
++         + abs(clip[2]) * radius.z;
++  if (c.w <= r.w + 0.0001) return false;
++  c.z *= sign_z;
++  vec3 mn = min((c.xyz - r.xyz) / (c.w - r.w), (c.xyz - r.xyz) / (c.w + r.w));
++  vec2 mx = max((c.xy + r.xy) / (c.w - r.w), (c.xy + r.xy) / (c.w + r.w));
++  if (mx.x < -1.0 || mx.y < -1.0 || mn.x > 1.0 || mn.y > 1.0) return false;
++  vec2 a = (vec2(mn.x, -mx.y) + 1.0) * 0.5 * info.viewport.xy;
++  vec2 b = (vec2(mx.x, -mn.y) + 1.0) * 0.5 * info.viewport.xy;
++  return Hidden(a, b, mn.z);
++}
++
++const uint LOD_FIRST = 3u;
++const uint PREDICT = 4u;
++const uint REFINE_LOD = 5u;
++const uint REFINE_HISTORY = 6u;
++
++void Emit(uint id, uint lod, uint command) {
++  uint dst = atomicAdd(args.words[command * 5u + 1u], 1u);
++  ids.data[lod * info.params.x + dst] = id;
++}
++
++void main() {
++  uint id = gl_GlobalInvocationID.x;
++  uint mode = info.params.z;
++  uint count = info.params.x;
++  uint buckets = info.params.y;
++  // Deferred draws reuse the first pass ID ranges after rasterization.
++  // History keeps both sets of commands so each count remains observable.
++  uint counter = buckets * ((mode == PREDICT || mode == REFINE_HISTORY) ? 10u : 5u);
++  if (count == 0u) {
++    if (id >= buckets) return;
++    if (id == 0u && mode >= LOD_FIRST) {
++      args.words[counter] = 0u;
++      recovery.groups[0] = 0u;
++      recovery.groups[1] = 1u;
++      recovery.groups[2] = 1u;
++    }
++    for (uint i = id; i < (mode == PREDICT ? 2u : 1u) * buckets; i += buckets) {
++      args.words[i * 5u] = info.elements[id];
++      for (uint j = 1u; j < 5u; ++j) args.words[i * 5u + j] = 0u;
++    }
++    return;
++  }
++  if (id >= count) return;
++  uint deferred = buckets * count;
++  if (mode >= REFINE_LOD) {
++    if (id >= args.words[counter]) return;
++    uint entry = ids.data[deferred + id];
++    uint candidate = entry & 0x3fffffffu;
++    uint bucket = entry >> 30u;
++    uint k = candidate * 6u;
++    vec3 l = vec3(bounds.data[k], bounds.data[k+1u], bounds.data[k+2u]);
++    vec3 h = vec3(bounds.data[k+3u], bounds.data[k+4u], bounds.data[k+5u]);
++    if (!Occluded(info.clip, info.viewport.w, 0.5 * (l + h), 0.5 * (h - l))) {
++      Emit(candidate, bucket, mode == REFINE_HISTORY ? buckets + bucket : bucket);
++    }
++    return;
++  }
++  uint b = id * 6u;
++  vec3 lo = vec3(bounds.data[b], bounds.data[b+1u], bounds.data[b+2u]);
++  vec3 hi = vec3(bounds.data[b+3u], bounds.data[b+4u], bounds.data[b+5u]);
++  for (int i = 0; i < 6; ++i) {
++    vec4 p = info.planes[i];
++    vec3 corner = mix(hi, lo, lessThan(p.xyz, vec3(0)));
++    if (dot(p.xyz, corner) + p.w < 0.0) return;
++  }
++
++  uint lod = 0u;
++  if (info.params.y > 1u || info.params.z != 0u) {
++    vec3 center = 0.5 * (lo + hi);
++    vec3 radius = 0.5 * (hi - lo);
++    vec4 c = info.clip * vec4(center, 1.0);
++    vec4 r = abs(info.clip[0]) * radius.x + abs(info.clip[1]) * radius.y
++           + abs(info.clip[2]) * radius.z;
++    // A box straddling the eye plane always keeps full detail.
++    if (c.w > r.w + 0.0001) {
++      vec2 low = c.xy - r.xy;
++      vec2 high = c.xy + r.xy;
++      vec2 mn = min(low / (c.w - r.w), low / (c.w + r.w));
++      vec2 mx = max(high / (c.w - r.w), high / (c.w + r.w));
++      vec2 a = (vec2(mn.x, -mx.y) + 1.0) * 0.5 * info.viewport.xy;
++      vec2 d = (vec2(mx.x, -mn.y) + 1.0) * 0.5 * info.viewport.xy;
++      float pixels = max(d.x - a.x, d.y - a.y);
++      for (uint i = 0u; i + 1u < info.params.y; ++i) {
++        if (pixels < info.thresholds[i]) lod = i + 1u;
++      }
++      // Mode 1 draws only large full-detail occluders into this view's
++      // depth pass. Mode 2 tests against that freshly reduced depth.
++      if (info.params.z == 1u && (lod != 0u || pixels < 32.0)) return;
++      if (info.params.z == 2u && (lod != 0u || pixels < 32.0)) {
++        float nearest = dot(center - info.eye.xyz, info.forward_axis.xyz)
++                      - dot(radius, abs(info.forward_axis.xyz));
++        if (nearest > 0.0 && Hidden(a, d, nearest)) return;
++      }
++    }
++  }
++  // The storage binding size limit leaves two high bits free for LOD.
++  // History can only defer work. The current view always has the final say.
++  if ((mode == LOD_FIRST && lod != 0u) ||
++      (mode == PREDICT && info.viewport.z != 0.0 &&
++       Occluded(info.previous_clip, info.viewport.z, 0.5 * (lo + hi), 0.5 * (hi - lo)))) {
++    uint dst = atomicAdd(args.words[counter], 1u);
++    // One group for each occupied 64-entry range, including the last partial one.
++    if (dst % 64u == 0u) atomicAdd(recovery.groups[0], 1u);
++    ids.data[deferred + dst] = id | (lod << 30u);
++    return;
++  }
++  Emit(id, lod, lod);
++}
+diff --git a/packages/scene3d/shaders/flutter_scene_cull_instances.comp b/packages/scene3d/shaders/flutter_scene_cull_instances.comp
+new file mode 100644
+index 0000000..2fa2894
+--- /dev/null
++++ b/packages/scene3d/shaders/flutter_scene_cull_instances.comp
+@@ -0,0 +1,51 @@
++// The two dispatches share a pipeline. The first initializes the indirect
++// command, the second tests the same world AABBs as RenderItem and appends
++// the complete vertex records. No workgroup waits on another workgroup.
++layout(local_size_x = 64) in;
++layout(std430) buffer;
++
++layout(binding = 0) readonly buffer InstanceBounds { float data[]; } bounds;
++layout(binding = 1) readonly buffer InstanceSource { uint data[]; } records;
++layout(binding = 2) writeonly buffer InstanceOutput { uint data[]; } compacted;
++layout(binding = 3) buffer InstanceDraw {
++  uint element_count;
++  uint instance_count;
++  uint first;
++  uint base;
++  uint first_instance;
++} args;
++
++uniform InstanceCullInfo {
++  vec4 planes[6];
++  // Instance count (zero for reset), record stride in words, element count.
++  uvec4 params;
++} info;
++
++void main() {
++  uint id = gl_GlobalInvocationID.x;
++  if (info.params.x == 0u) {
++    if (id == 0u) {
++      // Non-indexed draws use only the first four words.
++      args.element_count = info.params.z;
++      args.instance_count = 0u;
++      args.first = 0u;
++      args.base = 0u;
++      args.first_instance = 0u;
++    }
++    return;
++  }
++  if (id >= info.params.x) return;
++  uint b = id * 6u;
++  vec3 lo = vec3(bounds.data[b], bounds.data[b+1u], bounds.data[b+2u]);
++  vec3 hi = vec3(bounds.data[b+3u], bounds.data[b+4u], bounds.data[b+5u]);
++  for (int i = 0; i < 6; ++i) {
++    vec4 p = info.planes[i];
++    vec3 corner = mix(hi, lo, lessThan(p.xyz, vec3(0)));
++    if (dot(p.xyz, corner) + p.w < 0.0) return;
++  }
++  uint dst = atomicAdd(args.instance_count, 1u);
++  uint stride = info.params.y;
++  for (uint i = 0u; i < stride; ++i) {
++    compacted.data[dst * stride + i] = records.data[id * stride + i];
++  }
++}
+diff --git a/packages/scene3d/shaders/flutter_scene_instance_id.vert b/packages/scene3d/shaders/flutter_scene_instance_id.vert
+new file mode 100644
+index 0000000..db0b629
+--- /dev/null
++++ b/packages/scene3d/shaders/flutter_scene_instance_id.vert
+@@ -0,0 +1,7 @@
++// Vertex pulling for the fixed, twenty-float world transform + tint layout.
++// The legacy GL variants cannot bind storage buffers or run GPU culling.
++#if !defined(IMPELLER_TARGET_OPENGLES) && !defined(IMPELLER_TARGET_OPENGL)
++#define FLUTTER_SCENE_INSTANCE_ID
++#endif
++#include <material_vertex.glsl>
++#include <flutter_scene_unskinned_body.glsl>
+diff --git a/packages/scene3d/shaders/flutter_scene_reduce_instance_depth.comp b/packages/scene3d/shaders/flutter_scene_reduce_instance_depth.comp
+new file mode 100644
+index 0000000..0e0b438
+--- /dev/null
++++ b/packages/scene3d/shaders/flutter_scene_reduce_instance_depth.comp
+@@ -0,0 +1,56 @@
++// One 8x8 workgroup owns a 32x32 source tile and all five of its levels.
++// Clamp edge samples, but only write valid cells of the packed hierarchy.
++layout(local_size_x = 8, local_size_y = 8) in;
++layout(std430, binding = 0) writeonly buffer DepthLevels { float data[]; } levels;
++uniform highp sampler2D occluder_depth;
++uniform DepthLevelInfo {
++  uvec4 source;
++  // Negate reversed device depth so max still selects the farthest.
++  vec4 mapping;
++} info;
++shared float tile[64];
++
++float ReadDepth(uvec2 p) {
++  return info.mapping.x * texelFetch(occluder_depth,
++      ivec2(min(p, info.source.xy - 1u)), 0).r;
++}
++
++void Store(uint offset, uvec2 size, uvec2 p, float z) {
++  if (all(lessThan(p, size))) levels.data[offset + p.y * size.x + p.x] = z;
++}
++
++float First(uvec2 p, uvec2 size) {
++  uvec2 a = 2u * p;
++  float z = max(max(ReadDepth(a), ReadDepth(a + uvec2(1, 0))),
++                max(ReadDepth(a + uvec2(0, 1)), ReadDepth(a + 1u)));
++  Store(0u, size, p, z);
++  return z;
++}
++
++void main() {
++  uvec2 lane = gl_LocalInvocationID.xy;
++  uint index = lane.y * 8u + lane.x;
++  uvec2 size = (info.source.xy + 1u) / 2u;
++  uvec2 a = 2u * gl_GlobalInvocationID.xy;
++  float z = max(max(First(a, size), First(a + uvec2(1, 0), size)),
++                max(First(a + uvec2(0, 1), size), First(a + 1u, size)));
++  uint offset = size.x * size.y;
++  size = (size + 1u) / 2u;
++  Store(offset, size, gl_GlobalInvocationID.xy, z);
++  tile[index] = z;
++
++  // Keep each parent at the top-left child. Groups of four read disjoint
++  // cells, so no lane overwrites data another lane is still reading.
++  for (uint step_size = 1u; step_size <= 4u; step_size *= 2u) {
++    barrier();
++    offset += size.x * size.y;
++    size = (size + 1u) / 2u;
++    uint stride = step_size * 2u;
++    if (lane.x % stride == 0u && lane.y % stride == 0u) {
++      z = max(max(tile[index], tile[index + step_size]),
++              max(tile[index + 8u * step_size], tile[index + 9u * step_size]));
++      tile[index] = z;
++      Store(offset, size, gl_GlobalInvocationID.xy / stride, z);
++    }
++  }
++}
+diff --git a/packages/scene3d/shaders/flutter_scene_unskinned_body.glsl b/packages/scene3d/shaders/flutter_scene_unskinned_body.glsl
+index f72a70d..7017efc 100644
+--- a/packages/scene3d/shaders/flutter_scene_unskinned_body.glsl
++++ b/packages/scene3d/shaders/flutter_scene_unskinned_body.glsl
+@@ -32,11 +32,18 @@ in vec4 tangent;
+ // Instance-rate model matrix columns (vertex buffer slot 1, advanced once
+ // per instance). Non-instanced draws bind a single-element buffer holding
+ // the node's world transform.
++#ifdef FLUTTER_SCENE_INSTANCE_ID
++in uint instance_id;
++layout(std430, binding = 0) readonly buffer InstanceRecords {
++  vec4 data[];
++} instance_records;
++#else
+ in vec4 model_transform_0;
+ in vec4 model_transform_1;
+ in vec4 model_transform_2;
+ in vec4 model_transform_3;
+ in vec4 instance_color;
++#endif
+ 
+ #ifdef FLUTTER_SCENE_MORPH_TARGETS
+ #include <flutter_scene_morph.glsl>
+@@ -57,6 +64,14 @@ void main() {
+ #define in_normal normal
+ #endif
+ 
++#ifdef FLUTTER_SCENE_INSTANCE_ID
++  uint base = instance_id * 5u;
++  vec4 model_transform_0 = instance_records.data[base];
++  vec4 model_transform_1 = instance_records.data[base + 1u];
++  vec4 model_transform_2 = instance_records.data[base + 2u];
++  vec4 model_transform_3 = instance_records.data[base + 3u];
++  vec4 instance_color = instance_records.data[base + 4u];
++#endif
+   mat4 model_transform = mat4(model_transform_0, model_transform_1,
+                               model_transform_2, model_transform_3);
+   vec4 model_position = model_transform * vec4(in_position, 1.0);

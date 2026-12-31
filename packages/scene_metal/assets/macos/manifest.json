@@ -1,0 +1,86 @@
+{
+  "schema": 3,
+  "package": "scene_metal",
+  "entries": [
+    {
+      "family": "material",
+      "id": "physical",
+      "owner": "scene3d",
+      "file": "material.physical.index.json",
+      "stamp": "cf6286e2ac132299",
+      "target": "metalDesktop"
+    },
+    {
+      "family": "material",
+      "id": "physical#shaderbundle",
+      "owner": "scene3d",
+      "file": "material.physical.shaderbundle",
+      "stamp": "43b640b1fd6caf19",
+      "target": "metalDesktop"
+    },
+    {
+      "family": "material",
+      "id": "physical#sidecar",
+      "owner": "scene3d",
+      "file": "material.physical.fmat.json",
+      "stamp": "b6f67c94dad637aa",
+      "target": "metalDesktop"
+    },
+    {
+      "family": "material",
+      "id": "terrain",
+      "owner": "scene3d",
+      "file": "material.terrain.index.json",
+      "stamp": "1642b1b3f210f00b",
+      "target": "metalDesktop"
+    },
+    {
+      "family": "material",
+      "id": "terrain#shaderbundle",
+      "owner": "scene3d",
+      "file": "material.terrain.shaderbundle",
+      "stamp": "650dd74a1f5efafe",
+      "target": "metalDesktop"
+    },
+    {
+      "family": "material",
+      "id": "terrain#sidecar",
+      "owner": "scene3d",
+      "file": "material.terrain.fmat.json",
+      "stamp": "d581230c2ba8773a",
+      "target": "metalDesktop"
+    },
+    {
+      "family": "shaderBundle",
+      "id": "base",
+      "owner": "scene3d",
+      "file": "shaderbundle.base.shaderbundle",
+      "stamp": "7404a82fcf0e5384",
+      "target": "metalDesktop"
+    },
+    {
+      "family": "shaderBundle",
+      "id": "canvas",
+      "owner": "scene3d",
+      "file": "shaderbundle.canvas.shaderbundle",
+      "stamp": "efb66093734b2621",
+      "target": "metalDesktop"
+    },
+    {
+      "family": "shaderBundle",
+      "id": "compute",
+      "owner": "scene3d",
+      "file": "shaderbundle.compute.shaderbundle",
+      "stamp": "a84848402595279a",
+      "target": "metalDesktop"
+    },
+    {
+      "family": "shaderBundle",
+      "id": "parallax",
+      "owner": "scene3d",
+      "file": "shaderbundle.parallax.shaderbundle",
+      "stamp": "189aa47d6a6b4664",
+      "target": "metalDesktop"
+    }
+  ]
+}
