@@ -4,7 +4,6 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
-import 'package:scene_formats_groom/groom.dart';
 import 'package:scene_metal/scene_metal.dart';
 import 'package:scene_metal/vegetation.dart';
 import 'package:scene_vegetation/scene_vegetation.dart';
@@ -16,6 +15,7 @@ import 'downtown_stats.dart';
 import 'park_dash.dart';
 import 'park_grass.dart';
 import 'park_puppy.dart';
+import 'park_puppy_rig.dart';
 import 'park_skin.dart';
 
 // An illustrative riverside lawn opposite Lower Manhattan, above the waves.
@@ -58,16 +58,16 @@ Future<MetalStrandLayer> meadow(
   MetalBackend backend,
   int width,
   int height, {
-  bool puppy = true,
+  ParkPuppy? puppy,
   ParkDash? dash,
 }) async {
   // Both animals use the preparation pass and the grass shadow.
-  if (dash != null) puppy = false;
+  if (dash != null) puppy = null;
   Future<String> shader(String name) async => utf8.decode(
     Uint8List.sublistView(await backend.assets.load('assets/$name.metal')),
   );
   final source = StringBuffer();
-  if (puppy || dash != null) source.writeln('#define PARK_ANIMAL 1');
+  if (puppy != null || dash != null) source.writeln('#define PARK_ANIMAL 1');
   if (dash != null) source.writeln('#define PARK_DASH 1');
   source.writeln('#include <metal_stdlib>\nusing namespace metal;');
   source.writeln('constant float parkDuration = $flightSeconds.;');
@@ -75,18 +75,11 @@ Future<MetalStrandLayer> meadow(
   source.writeln(branchingTreeSource(spreadingElm));
   source.writeln(await shader('park'));
   source.writeln(parkGrassShader);
-  final groom = puppy
-      ? readGroom(
-          Uint8List.sublistView(
-            await backend.assets.load('assets/puppy.groom.json'),
-          ),
-        )
-      : null;
-  if (groom != null) {
+  final groom = puppy?.groom;
+  if (puppy != null && groom != null) {
     final puppyCoat = groom.profile;
-    source.writeln(puppyRegions(groom));
+    source.writeln(puppy.shaderConstants);
     source.writeln('constant uint whiskerOffset = ${groom.count}u;');
-    source.writeln('constant uint coatCount = ${puppyCoat.count}u;');
     source.writeln('constant StrandField coat = ${strandField(puppyCoat)};');
     source.writeln(await shader('puppy'));
   }
@@ -108,13 +101,13 @@ Future<MetalStrandLayer> meadow(
             stride: 32,
             bindings: dash.bindings(),
           )
-        : groom == null
+        : puppy == null
         ? null
         : (
             kernel: 'skinPuppy',
-            count: skinVertices,
+            count: puppy.vertexCount,
             stride: 64,
-            bindings: puppyBindings(groom),
+            bindings: puppy.bindings(),
           ),
     batches: [
       for (final entry in parkGrass.entries)
@@ -138,8 +131,9 @@ Future<MetalStrandLayer> meadow(
         (vertex: 'soil', vertices: 2 * 129, count: 112),
         (vertex: 'dashSkin', vertices: 3, count: dash.triangleCount),
       ],
-      if (groom != null) ...[
-        (vertex: 'puppySkin', vertices: 66, count: 46 * 24),
+      if (puppy != null && groom != null) ...[
+        (vertex: 'puppySkin', vertices: 3, count: puppy.triangleCount),
+        (vertex: 'puppyDetails', vertices: 66, count: 10 * 24),
         (vertex: 'puppyWhisker', vertices: 10, count: whiskerCount),
         (
           vertex: 'puppyFur',
@@ -179,11 +173,12 @@ Future<void> runPark(MetalBackend backend, List<String> args) async {
   MetalStrandLayer? layer;
   try {
     final dash = withDash ? await ParkDash.load(backend) : null;
+    final dog = puppy ? await ParkPuppy.load(backend) : null;
     final grass = layer = await meadow(
       backend,
       width,
       height,
-      puppy: puppy,
+      puppy: dog,
       dash: dash,
     );
     await city.warmUp(backdrop, parkCamera(start, puppy: puppy).city);
@@ -191,7 +186,10 @@ Future<void> runPark(MetalBackend backend, List<String> args) async {
       final seconds = start + elapsed.inMicroseconds / 1e6;
       final camera = parkCamera(seconds, puppy: puppy);
       dash?.advance(seconds);
-      final constants = dash?.constants(camera.lawn) ?? camera.lawn;
+      final constants =
+          dash?.constants(camera.lawn) ??
+          dog?.constants(camera.lawn) ??
+          camera.lawn;
       Future<void> drawCity() => city.renderer.draw(backdrop, camera.city);
       Future<void> drawPark() =>
           grass.draw(color, backdrop, constants, overlay: hud?.texture);

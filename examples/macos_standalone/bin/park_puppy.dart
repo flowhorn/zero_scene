@@ -1,56 +1,6 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:scene_groom/scene_groom.dart';
-
-// Metal patch IDs are local to the demo. The file refers to named surfaces.
-final _surfaces = [
-  'back',
-  'ruff',
-  'haunch',
-  'head',
-  'leftEar',
-  'rightEar',
-  'leftMuzzle',
-  'rightMuzzle',
-  'chin',
-  'tail',
-  for (final leg in ['leftFront', 'rightFront', 'leftHind', 'rightHind'])
-    for (final section in ['Upper', 'Lower', 'Paw']) '$leg$section',
-];
-
-/// Validate before generating Metal source. The root domain on each patch
-/// is longitude and sine latitude, with one seed range per layer.
-String puppyRegions(SurfaceGroom groom) {
-  final grid = groom.profile.roots;
-  if (grid.x != 0 ||
-      grid.z != -1 ||
-      grid.width != 2 * math.pi ||
-      grid.depth != 2 ||
-      groom.layerCount > 256 ||
-      groom.count > 250000 ||
-      groom.profile.segments > 8) {
-    throw const FormatException('Unsupported puppy root domain or draw size');
-  }
-  final entries = <String>[];
-  for (final r in groom.regions) {
-    final id = r.surface == 'bridge' ? 45 : _surfaces.indexOf(r.surface);
-    if (id < 0) throw FormatException('Unknown puppy surface: ${r.surface}');
-    final fields =
-        '{$id, ${r.length}, ${r.loft}, ${r.clump}, '
-        '${r.guardFraction}, ${r.sheen}, ${r.transmission}';
-    for (int layer = 0; layer < r.layers; layer++) {
-      entries.add('$fields, ${layer < r.undercoatLayers ? 1 : 0}}');
-    }
-  }
-  return '''struct FurRegion {
-    uint patch;
-    float length, loft, clump, guardFraction, sheen, transmission;
-    uint undercoat;
-  };
-  constant FurRegion regions[] = { ${entries.join(', ')} };''';
-}
-
 // Seconds, X, Z. Equal successive points are rests. The camera glides
 // independently so planted paws stay at fixed coordinates during a rest.
 const _trail = <(double, double, double)>[
