@@ -387,10 +387,16 @@ void main() {
     final trees = Float32List.sublistView(asset('trees'));
     final field = downtownFoliage(land.atlas(), streets, roofs, trees);
     expect(field.multiBand, isTrue);
-    expect(field.bands.length, 7);
+    expect(field.bands.length, 12);
     expect(field.bands[4], (strips: 480, vertices: 42));
     expect(field.bands[5], (strips: 1344, vertices: 8));
     expect(field.bands[6], (strips: 32768, vertices: 8));
+    // Coarser versions of the same scaffold, shoots and leaves.
+    expect(field.bands[7].strips, lessThan(field.bands[4].strips));
+    expect(field.bands[8].strips, lessThan(field.bands[5].strips));
+    expect(field.bands[9], (strips: 8192, vertices: 8));
+    expect(field.bands[10], (strips: 2048, vertices: 4));
+    expect(field.bands[11], (strips: 512, vertices: 4));
     expect(field.bands[0].strips, greaterThan(field.bands[1].strips));
     expect(field.bands[2].strips, greaterThan(field.bands[3].strips));
     int lawns = 0, clipped = 0, count = 0;
@@ -451,6 +457,29 @@ void main() {
     expect(lowest, inInclusiveRange(.85, 1.3));
     expect(downtownCamera(8, park: false).eye, Vector3(208, 45, 324));
   });
+
+  test(
+    'a tall tree keeps its leaves while the camera passes its trunk',
+    () async {
+      const w = 480, h = 270;
+      final city = await Downtown.load(backend, width: w, height: h);
+      addTearDown(city.dispose);
+      final target = backend.context.createTexture(.devicePrivate, w, h);
+      addTearDown(() => backend.host.releaseTexture(target));
+      await city.warmUp(target, downtownCamera(9.25));
+      final pixels = await backend.readTextureAsync(target);
+      // The crown fills the top of the frame. Its center is far above the eye.
+      var leaves = 0, total = 0;
+      for (var y = 0; y < h ~/ 4; y++) {
+        for (var x = w ~/ 4; x < w * 3 ~/ 4; x++, total++) {
+          final i = 4 * (y * w + x);
+          final g = pixels[i + 1];
+          if (g > pixels[i] + 8 && g > pixels[i + 2] + 20) leaves++;
+        }
+      }
+      expect(leaves / total, greaterThan(.32));
+    },
+  );
 
   test('the complete flight clears the roof field', () {
     final heights = gzip.decode(

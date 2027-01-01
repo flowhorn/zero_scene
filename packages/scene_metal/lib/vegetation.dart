@@ -1,6 +1,7 @@
 /// Metal adapters for the pure Dart grass and tree profiles in scene_vegetation.
 library;
 
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:scene_groom/scene_groom.dart';
@@ -146,14 +147,15 @@ float3 bark(float2 uv,float3 color) {
 }
 
 struct TreeRing {float3 p,normal; float2 uv; float flare;};
-TreeRing treeRing(uint v,uint i,float time,float width=1.){
-  uint id=i/treeSegments;
+TreeRing treeRing(uint v,uint i,float time,float width=1.,
+    uint segments=treeSegments,uint sides=treeSides){
+  uint id=i/segments;
   Limb l=treeLimbs[id];
-  float u=float(i%treeSegments+(v&1))/float(treeSegments);
+  float u=float(i%segments+(v&1))/float(segments);
   float3 p=at(l,u);
   float3 axis=normalize(at(l,u+.001)-at(l,u-.001));
   float3 x=normalize(cross(axis,float3(0,0,1)));
-  float theta=6.28318530718*float(v/2)/float(treeSides);
+  float theta=6.28318530718*float(v/2)/float(sides);
   float3 n=x*cos(theta)+cross(axis,x)*sin(theta);
   float flare=id==0 ? exp(-5.*max(p.y,0.)) : .0;
   float rib=sin(5.*theta+3.*u)+.55*cos(8.*theta-u*4.);

@@ -18,6 +18,10 @@ uses `MetalVegetation` to derive the meshlet draw counts and plant shaders
 from the same grass and tree profiles. The application supplies patch positions,
 terrain access and fragment lighting.
 
+Set `closeTree` to draw trees with a `BranchingTree` in the main view. It thins
+the leaves continuously and ends at 132 m, so the application needs its own
+distant tree from there on. Reflections use the `TreeCrown`.
+
 ## Rendering
 
 `installMetal` installs the host and GPU backend before `Scene.preload()`.

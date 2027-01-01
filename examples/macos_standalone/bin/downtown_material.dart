@@ -51,6 +51,33 @@ float3 aerial(float3 color,float d,float3 ray){
   float forward=pow(saturate(dot(ray,sun)),6.0);
   return mix(color,float3(.36,.46,.59)+float3(1,.77,.45)*forward,1-exp(-d*(.00018+.00000023*d)));
 }
+// Turf below and beyond the drawn blades: leaning streaks over clumps and
+// worn patches. Detail fades before it gets smaller than a pixel.
+float3 lawnColor(float2 p,float width){
+  float2 q=float2(.81*p.x-.59*p.y,.59*p.x+.81*p.y);
+  float broad=noise(q*.46), tuft=noise(q*2.65+3.*broad);
+  float clump=noise(p*9.2+tuft);
+  float2 lean=q+.09*float2(noise(p*6.1),noise(p.yx*5.3));
+  float blades=.55*noise(lean*float2(118.,21.))+.45*noise(lean.yx*float2(97.,26.)+41.);
+  float near=1.-smoothstep(.004,.014,width), mid=1.-smoothstep(.012,.05,width);
+  float3 color=mix(float3(.245,.315,.135),float3(.385,.455,.205),.5*broad+.5*tuft);
+  color=mix(color,float3(.43,.40,.235),.5*smoothstep(.66,.95,noise(q*.9+17.)));
+  color*=1.+.42*mid*(clump-.5)+.95*near*(blades-.5);
+  return color;
+}
+// Small concrete pavers with worn joints, and grit between them.
+float3 pavement(float3 color,float2 p,float width){
+  float near=1.-smoothstep(.003,.012,width), mid=1.-smoothstep(.01,.045,width);
+  float2 cell=float2(p.x/.61,p.y/.305);
+  cell.x+=.5*fmod(abs(floor(cell.y)),2.);
+  float2 edge=.5-abs(fract(cell)-.5);
+  float joint=min(edge.x*.61,edge.y*.305);
+  float gap=1.-smoothstep(.004,.011+width,joint);
+  color*=1.+mid*.15*(hash(floor(cell))-.5);
+  color*=1.-.34*near*gap*(.5+noise(p*3.7));
+  color*=1.+near*(.2*(noise(p*61.)-.5)+.12*(noise(p*13.)-.5));
+  return color*(1.-.12*smoothstep(.55,.9,noise(p*.8)));
+}
 // Resolve stripes in the street's local coordinate frame so that even a
 // close pass or a reflection isn't limited to the ground atlas resolution.
 float3 streetColor(float2 p,float width,constant Textures& t){
@@ -70,10 +97,18 @@ float3 streetColor(float2 p,float width,constant Textures& t){
     float3 d=t.streets.sample(bilinear,uv-crossUV,level(0)).rgb;
     if(min(min(a.r,b.r),min(c.r,d.r))>.20){
       float3 soft=.25*(a+b+c+d);
+      // Break the blurred edge into tufts that reach onto the paving.
       float stone=smoothstep(.016,.11,soft.b-soft.g+.122);
-      float grit=.17*(noise(p*46.)-.5)+.095*(noise(p*13.)-.5);
-      soft*=1.+stone*grit*(1.-smoothstep(.004,.012,width));
-      tile.rgb=mix(soft,tile.rgb,smoothstep(.033,.05,width));
+      float ragged=.44*(noise(p*5.3)-.5)+.5*(noise(p*17.)-.5);
+      float turf=1.-smoothstep(.36,.64,stone+ragged*(1.-smoothstep(.012,.04,width)));
+      // Take the paving color from the most neutral neighbor.
+      float3 paving=soft;
+      float neutral=soft.b-soft.g;
+      for(float3 tap:{a,b,c,d}){
+        if(tap.b-tap.g>neutral){neutral=tap.b-tap.g;paving=tap;}
+      }
+      paving=pavement(paving,p,width);
+      tile.rgb=mix(mix(paving,lawnColor(p,width),turf),tile.rgb,smoothstep(.033,.05,width));
     }
   }
   if(tile.r>0)return pow(tile.rgb,float3(2.2))*ao;
@@ -548,9 +583,11 @@ fragment float4 meshFragment(Surface in [[stage_in]],constant Frame& frame [[buf
       float coverage=.54*leaves+.46*fleck;
       bool spray=id>=128;
 #ifdef PARK_WIND
-      if(in.mirror>0 && coverage<.84*(1.-smoothstep(6.,13.,d)))discard_fragment();
-      // Thin the baked solid crown under the close, wind-driven boughs.
-      if(!spray && coverage<.68*(1.-smoothstep(42.,74.,d)))discard_fragment();
+      // The branching tree is complete at 110 m. Erode the baked crown behind
+      // it, so there is no distance without leaves.
+      if(in.mirror>0 && coverage<1.1*(1.-smoothstep(84.,110.,d)))discard_fragment();
+      // Reflections thin it under the cheap crown instead.
+      if(in.mirror<=0 && !spray && coverage<.68*(1.-smoothstep(42.,74.,d)))discard_fragment();
 #endif
       if(spray){
         float2 local=in.uv*2-1;
@@ -560,6 +597,8 @@ fragment float4 meshFragment(Surface in [[stage_in]],constant Frame& frame [[buf
       float season=hash(float2(0,fmod(id,128.)));
       float3 leaf=mix(float3(.077,.158,.028),float3(.231,.293,.059),season);
       color=leaf*(.23+1.37*smoothstep(.22,.81,coverage))*(spray?1.:.53);
+      // Match the brightness of the branching trees in front.
+      if(in.mirror>0)color*=1.45;
       skyLight*=(1.34+.63*n.y)*(.63+.52*fleck);
       direct*=.42;
       direct+=float3(.49,.67,.11)*saturate(-dot(sun,v))*visibility;
@@ -569,7 +608,7 @@ fragment float4 meshFragment(Surface in [[stage_in]],constant Frame& frame [[buf
 #ifdef PARK_WIND
       // Give the curved trunk the foreground. Preserve the baked timber
       // for reflections, which deliberately use the cheaper tree.
-      if(in.mirror>0 && d<11. && noise(p.xz*67.+p.y*41.)>smoothstep(7.,11.,d))discard_fragment();
+      if(in.mirror>0 && d<110. && noise(p.xz*67.+p.y*41.)>=smoothstep(84.,110.,d))discard_fragment();
       float2 grain=float2(p.x+p.z+.012*sin(3*p.y),p.y*.056);
       color*=.51+.61*noise(grain*38)+.47*noise(grain*129);
 #endif

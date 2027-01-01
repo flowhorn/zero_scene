@@ -30,7 +30,15 @@ dart run bin/main.dart --downtown --stats --all-optimizations --no-hi-z
 
 Rebuild `simple.bin.gz` with the [existing CityGML conversion](assets/SOURCES.md). The benchmark also exercises two combinations. `withoutHiZ` runs the first four changes together. `balanced` uses GPU selection, narrower fades and material LOD.
 
-## Elm detail on the display
+## Tree and ground detail
+
+Within about 130 m the main view draws every tree with [one branching model](../../packages/scene_metal/lib/src/vegetation_patches.dart). Leaves shrink away one by one with distance while the others grow, so a crown keeps its density and outline. The distances scale with the height of the tree. Between 84 and 110 m the baked tree from the city mesh fills in behind it, before the last leaves go. Reflections keep the cheaper crown.
+
+The ground below the drawn blades has its own turf texture with a ragged edge. Paved areas show small pavers. Both fade before they get finer than a pixel.
+
+At 1920 × 1080 on this Mac, seven positions from 7 to 13 seconds took 14.1 to 16.6 ms of GPU time, compared with 11.9 to 14.6 ms before. Each value is the fastest of 16 offscreen frames, with other GPU work running at the time.
+
+## Elm detail on the display before the tree update
 
 The current 40-second flight slows down beside the trees. In one 1920 × 1080 run on an Apple M1 Pro on battery, the whole flight averaged 64.6 presented FPS (15.47 ms mean interval, 33.33 ms p95). The park pass from 7 to 13 seconds averaged 45.6 FPS. All 89 tiles remained resident. The route and power conditions differ from the measurements below, so these runs cannot isolate the cost of the new vegetation.
 
