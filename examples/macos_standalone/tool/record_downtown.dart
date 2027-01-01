@@ -110,7 +110,7 @@ Future<void> main(List<String> args) async {
       '-movflags',
       '+faststart',
       '-metadata',
-      'comment=CC BY-SA 4.0. Photography by Epiphinot, Pierre Selim Huard, Mavencostseg, Beyond My Ken and Choinowski. Full credits at https://github.com/hippolabs-org/zero_scene/blob/main/examples/macos_standalone/assets/SOURCES.md',
+      'comment=CC BY-SA 4.0. Photography by Epiphinot, Pierre Selim Huard, Mavencostseg, Beyond My Ken and Choinowski. Full credits at https://github.com/flowhorn/zero_scene/blob/main/examples/macos_standalone/assets/SOURCES.md',
       args.first,
     ]);
     enc.stderr.listen(stderr.add);

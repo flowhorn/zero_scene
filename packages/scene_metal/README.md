@@ -4,8 +4,9 @@ An experimental Metal graphics backend and file-based Scene host for the
 Dart VM on Apple Silicon. See the [macOS example](../../examples/macos_standalone)
 for the window launcher, scene and integration tests.
 
-Pub fetches [apple_metal](https://github.com/hippolabs-org/dart-metal/commit/91ca3046c5057061b91f39f78b07ecc067627174)
-from its public Git repository at a pinned revision. Git must be on your path.
+The [Metal bindings](lib/src/metal) are part of this package. The
+[build hook](hook/build.dart) compiles [the Objective-C bridge](native/metal.m)
+and links Metal, Foundation and QuartzCore using the selected Xcode SDK.
 
 ## Rendering
 
@@ -19,8 +20,7 @@ the packaged version. Normal builds require neither the Flutter SDK nor `impelle
 See [Updating the shaders](../../examples/macos_standalone/README.md#updating-the-shaders)
 to refresh the snapshot.
 
-The renderer compiles Metal functions on demand with
-[apple_metal](https://github.com/hippolabs-org/dart-metal).
+The renderer compiles Metal functions on demand.
 It uses the reflected Metal resource indices and vertex attributes to
 build pipeline variants. Rendering supports indexed and instanced draws,
 depth and stencil tests, blending, multisample resolves, render-to-mip,
@@ -310,3 +310,27 @@ for a live check on a Metal device.
 This package resolves outside the Flutter workspace. From this directory run
 `dart pub get` and `dart analyze`. Run the GPU tests from
 `examples/macos_standalone`.
+
+## Updating the Metal bindings
+
+The bindings, generator and binding tests were imported from dart-metal
+revision `91ca3046c5057061b91f39f78b07ecc067627174` under the
+[BSD 3-Clause license](LICENSE.metal). The app launcher copies this license
+to `Contents/Resources/Licenses/Metal.txt`.
+
+Run these commands from `packages/scene_metal` on macOS when updating
+to a new Xcode SDK. Normal builds use the checked-in sources.
+
+```sh
+dart pub get
+dart run tool/generate.dart
+dart run tool/check_coverage.dart
+dart run tool/generate_api.dart --check
+dart analyze
+dart test
+```
+
+The generator reads [the Metal headers](native/metal_bindings.h) and Swift
+SDK metadata. Commit the generated Dart and Objective-C files together.
+The coverage check compares declarations with Clang. The tests exercise
+the native bridge, GPU compute, offscreen drawing and texture readback.

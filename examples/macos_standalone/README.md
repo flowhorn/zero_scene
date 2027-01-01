@@ -14,8 +14,8 @@ standalone Dart SDK. No Flutter SDK, Flutter CLI, custom VM build or
 macOS 27, Xcode 27 and Dart 3.14.5. The generated Apple bindings reference
 recent SDK types and may require a newer Xcode on older Macs.
 
-Pub fetches [apple_metal](https://github.com/hippolabs-org/dart-metal/commit/91ca3046c5057061b91f39f78b07ecc067627174)
-from its public Git repository at a pinned revision. Git must be on your path.
+The [Metal bindings](../../packages/scene_metal/lib/src/metal) ship with
+`scene_metal`. Its Dart build hook compiles the native code with Xcode.
 
 From the repository root, run
 

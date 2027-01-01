@@ -9,7 +9,7 @@ Run [Scene](https://github.com/bdero/flutter_scene) on Apple Silicon with Dart a
 Use an Apple Silicon Mac with macOS 14 or newer, a recent Xcode selected with `xcode-select`, Git and the standalone Dart SDK. The example uses precompiled shader bundles. You can run it without installing Flutter or `impellerc`.
 
 ```sh
-git clone https://github.com/hippolabs-org/zero_scene.git
+git clone https://github.com/flowhorn/zero_scene.git
 cd zero_scene
 dart run tool/bootstrap.dart
 cd examples/macos_standalone
@@ -57,11 +57,11 @@ This experiment started in [flutter_scene#790](https://github.com/bdero/flutter_
 - [third_party/flutter_scene](third_party/flutter_scene) pins upstream master at [246f7207](https://github.com/bdero/flutter_scene/commit/246f72079d7b437295581b0d3c41349d4f92ce38) using a Git submodule.
 - [zero_scene_gpu](packages/zero_scene_gpu) imports the pinned internal GPU interfaces and supplies the experimental indexed draw helpers. These interfaces may change between upstream revisions.
 - [zero_scene_renderer](packages/zero_scene_renderer) schedules render passes and partitions indexed geometry into meshlets in plain Dart.
-- [scene_metal](packages/scene_metal/README.md) owns the Metal backend, native command encoder, macOS host and packaged shaders. Its [apple_metal dependency](https://github.com/hippolabs-org/dart-metal/commit/91ca3046c5057061b91f39f78b07ecc067627174) is pinned separately.
+- [scene_metal](packages/scene_metal/README.md) includes the [Metal bindings](packages/scene_metal/lib/src/metal), backend, native command encoder, macOS host and packaged shaders.
 - [Bootstrap](tool/bootstrap.dart) extracts the pinned `scene3d` into an ignored directory under `packages/` and applies [the renderer patch](patches/scene3d.patch). Both benchmark hosts use this copy. The patch carries GPU instance culling, indirect draws, LOD and Hi-Z from the experiment. The depth sampling path is enabled only on this Metal backend.
 
 When changing the upstream pin or patch, move the generated `packages/scene3d` aside, rerun bootstrap and run `dart pub get` in the example. Preserve renderer edits in the patch. [Regenerate the shader bundles](examples/macos_standalone/README.md#updating-the-shaders) when shader inputs change.
 
 ## License
 
-The code is [MIT licensed](LICENSE) and includes work by Brandon DeRosier and the Scene contributors. The NYC data, photography and rendered downtown artwork have [separate terms and credits](examples/macos_standalone/assets/SOURCES.md).
+The project uses the [MIT license](LICENSE) and includes work by Brandon DeRosier and the Scene contributors. The bundled Metal bindings and their tooling retain the [BSD 3-Clause license](packages/scene_metal/LICENSE.metal). The NYC data, photography and rendered downtown artwork have [separate terms and credits](examples/macos_standalone/assets/SOURCES.md).

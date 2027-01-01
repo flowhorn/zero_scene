@@ -55,6 +55,7 @@ Future<void> launchMetalExample(List<String> arguments) async {
       '$cache/sky_engine/LICENSE',
     ).copySync('$resources/Licenses/Engine.txt');
     File('$metal/../../LICENSE').copySync('$resources/Licenses/Scene.txt');
+    File('$metal/LICENSE.metal').copySync('$resources/Licenses/Metal.txt');
     final cleanup = _bundleNativeAssets(frameworks, native);
     final assembly = '${work.path}/app.S';
     if (!hot) {

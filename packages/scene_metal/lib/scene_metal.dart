@@ -10,8 +10,8 @@ import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:apple_metal/apple_metal.dart';
-import 'package:apple_metal/raw.dart'
+import 'src/metal/generated/api.g.dart';
+import 'src/metal/raw.dart'
     as raw
     show
         CAMetalLayer,

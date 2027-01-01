@@ -17,15 +17,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "14.8.0"
-  apple_metal:
-    dependency: transitive
-    description:
-      path: "."
-      ref: "91ca3046c5057061b91f39f78b07ecc067627174"
-      resolved-ref: "91ca3046c5057061b91f39f78b07ecc067627174"
-      url: "https://github.com/hippolabs-org/dart-metal.git"
-    source: git
-    version: "0.1.0-dev.1"
   archive:
     dependency: transitive
     description:
