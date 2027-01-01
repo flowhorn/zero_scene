@@ -24,17 +24,24 @@ Patch limb(float3 a,float3 b,float r,float3 color) {
   return {mix(a,b,.5),float3(r,length(b-a)*.5+r*.70,r),float3x3(x,y,cross(x,y)),color};
 }
 
+// A pause in panting coincides with a head tilt and a small ear lift.
+float listening(constant View& view,float t) {
+  return view.gait.y*smoothstep(.04,.77,sin(t*16.+.21));
+}
+
 Patch puppyPatch(uint id,constant View& view) {
   float run=view.gait.x, step=view.dog.w, t=tau*view.eyeTime.w/40.;
   float turn=view.gait.z, jump=view.gait.w;
   float bow=view.gesture.x, sniff=view.gesture.y;
   float pant=.5+.5*sin(71.*t+.9*sin(17.*t));
+  float listen=listening(view,t);
+  float open=(1.-sniff)*(1.-.95*listen);
   float breath=.005*sin(t*21.)+.003*pant;
   float bounce=run*(.031-.017*cos(step*2.-.54))+.14*jump+breath;
   float rock=.031*run*cos(step-.23);
   float3 chest=float3(.053*turn,.296+bounce-rock-.138*bow-.08*sniff,.145+.04*bow);
   float3 rump=float3(-.022*turn,.288+bounce+rock+.022*bow,-.155+.025*run*cos(step));
-  float3 honey=mix(coat.colorA,coat.colorB,.52);
+  float3 honey=mix(coat.colorA,coat.colorB,.63);
   float3 pale=float3(.94,.797,.607), cream=float3(.986,.806,.565);
   float3x3 unit=float3x3(1.);
   if(id==0) return {mix(chest,rump,.5),float3(.106,.111,.267),turnY(atan2(chest.x-rump.x,chest.z-rump.z))*turnX(atan2(rump.y-chest.y,chest.z-rump.z)),honey};
@@ -47,9 +54,9 @@ Patch puppyPatch(uint id,constant View& view) {
   float eyeYaw=atan2(toEye.x,toEye.y)-view.dog.z;
   float look=atan2(sin(eyeYaw),cos(eyeYaw));
   float rest=view.gait.y*(1.-sniff);
-  float yaw=mix(.41*turn+.073*sin(look),clamp(look,-1.29,1.29),rest)+.085*sin(17.*t)+.19*sniff*sin(43.*t);
-  float roll=rest*(.243*sin(t*19.)+.074*sin(t*33.))+.042*sin(step-.38)*run-.24*turn;
-  float pitch=.028+.04*sin(29.*t)-.071*run*cos(step-.75)+sniff*(.89+.06*sin(110.*t))-.16*bow;
+  float yaw=mix(.41*turn+.073*sin(look),clamp(look,-1.29,1.29),rest)+.085*sin(17.*t)+.19*sniff*sin(43.*t)+.048*listen;
+  float roll=.084*listen+rest*(.243*sin(t*19.)+.074*sin(t*33.))+.042*sin(step-.38)*run-.24*turn;
+  float pitch=.047+.046*listen+.04*sin(29.*t)-.071*run*cos(step-.75)+sniff*(.89+.06*sin(110.*t))-.16*bow;
   float3x3 head=turnY(yaw)*turnZ(roll)*turnX(pitch);
   float3 neck=chest+float3(0,.089-.029*bow-.056*sniff,.045+.038*bow);
   float3 skull=neck+turnY(yaw)*float3(0,.083+.019*run*cos(step-.53)-.089*sniff,.069+.058*sniff+.033*run);
@@ -59,17 +66,17 @@ Patch puppyPatch(uint id,constant View& view) {
     ruff.radius.z*=1.08;
     return ruff;
   }
-  if(id==3) return {skull,float3(.125,.116,.12),head,mix(honey,cream,.26)};
+  if(id==3) return {skull,float3(.138,.128,.124),head,mix(honey,cream,.47)};
   if(id==4 || id==5) {
     float side=id==4 ? -1. : 1.;
-    float flap=run*(.16+.21*cos(step*2.-1.7+side*.4)+.17*jump)+.045*sin(t*25.+side);
+    float flap=.088*listen*(1.+.38*side)+run*(.16+.21*cos(step*2.-1.7+side*.4)+.17*jump)+.045*sin(t*25.+side);
     float3x3 ear=head*turnZ(side*(.15+flap+.09*bow))*turnX(.11+.27*run+.10*run*sin(step)-.51*sniff);
-    float3 hinge=skull+head*float3(side*.096,.055,-.008);
-    return {hinge+ear*float3(0,-.076,0),float3(.031,.099,.063),ear,coat.colorA};
+    float3 hinge=skull+head*float3(side*.106,.061,-.012);
+    return {hinge+ear*float3(0,-.081,0),float3(.039,.106,.075),ear,coat.colorA};
   }
-  if(id==6 || id==7) return {skull+head*float3(id==6 ? -.018:.018,-.048,.129),
-    float3(.045,.038,.071),head,pale};
-  if(id==8) return {skull+head*float3(0,-.101-.007*pant+.023*sniff,.116),float3(.053,.021,.065),head,cream};
+  if(id==6 || id==7) return {skull+head*float3(id==6 ? -.017:.017,-.052,.114),
+    float3(.055,.035,.065),head,pale};
+  if(id==8) return {skull+head*float3(0,-.089-(.013+.009*pant)*open,.102+.004*open),float3(.057,.021,.063),head,cream};
   if(id==9) {
     float wag=(.32+.51*rest)*sin(77.*t+.72*sin(11.*t))-.33*turn;
     return {rump+float3(0,.047,-.075),float3(.037,.037,.295),
@@ -99,25 +106,24 @@ Patch puppyPatch(uint id,constant View& view) {
   if(id==22 || id==23 || id==24 || id==25) {
     float side=(id&1) ? 1. : -1.;
     float blink=smoothstep(.992,1.,cos(t*13.+.6));
-    float3 eye=skull+head*float3(side*.055,.016,.105);
-    if(id>=24) return {eye+head*float3(.004,.006,.011),float3(.0021)*(1.-.995*blink),head,float3(1)};
-    return {eye,float3(.0205,.0186*(1.-.96*blink),.012),head,float3(.092,.048,.032)};
+    float3 eye=skull+head*float3(side*.056,.014,.109);
+    return {eye,float3(.023,.0215*(1.-.96*blink),.012),head,float3(.092,.048,.032)};
   }
-  if(id==26) return {skull+head*float3(0,-.023,.194),float3(.031,.021,.022),head,float3(.092,.066,.059)};
-  if(id==27 || id==28) return {skull+head*float3(id==27 ? -.015:.015,-.022,.212),
-    float3(.007,.0052,.003),head*turnZ(id==27 ? .37:-.37),float3(.019,.012,.014)};
-  if(id==29) return {skull+head*float3(0,-.072,.122),float3(.057,.03+.006*pant-.016*sniff,.064),head,float3(.14,.035,.038)};
-  if(id==30) return {skull+head*float3(.002,-.082,.158),float3(.028,.008,.095),
+  if(id==26) return {skull+head*float3(0,-.029,.178),float3(.034,.024,.021),head,float3(.092,.066,.059)};
+  if(id==27 || id==28) return {skull+head*float3(id==27 ? -.016:.016,-.029,.196),
+    float3(.008,.0062,.004),head*turnZ(id==27 ? .47:-.47),float3(.019,.012,.014)};
+  if(id==29) return {skull+head*float3(0,-.073-.003*open,.10),float3(.065,.019+(.013+.005*pant)*open,.064),head,float3(.14,.035,.038)};
+  if(id==30) return {skull+head*float3(.002,-.081,.094+.054*open),float3(.028,.008,.095),
     head*turnZ(.12+.053*sin(27.*t)),float3(.909,.386,.421)};
   if(id==31 || id==32) {
     float3x3 collar=turnY(yaw*.72)*turnX(.49+.76*sniff);
     float3 center=neck+turnY(yaw)*float3(0,-.004,.003);
     if(id==31) return {center,float3(.12,.018,.127),collar,float3(.019,.486,.508)};
-    return {center+collar*float3(0,-.029,.13),float3(.016,.017,.005),
+    return {center+collar*float3(0,-.018,.126),float3(.015,.016,.005),
             collar*turnX(-.16),float3(1.18,.69,.122)};
   }
   // Bridge of the nose.
-  return {skull+head*float3(0,-.027,.119),float3(.055,.041,.078),head,cream};
+  return {skull+head*float3(0,-.038,.105),float3(.071,.044,.072),head,cream};
 }
 
 struct SurfacePoint {
@@ -153,57 +159,86 @@ SurfacePoint puppySurface(uint id,float3 uv,constant View& view) {
     flow=float3(.12*sin(tau*s),.62*s,-1);
   } else if(id==3) {
     // A pale blaze down the bridge of the nose, and shadow at the ear roots.
-    point.x*=1.-.068*uv.y;
+    // A broad skull narrows at the temples and flows into the nose bridge.
+    point.x*=1.-.043*uv.y-.036*exp(-23.*uv.y*uv.y);
     float2 face=float2(abs(uv.x),uv.y);
-    float socket=length((face-float2(.427,.129))*float2(1.,.98));
-    float brow=length((face-float2(.41,.35))*float2(.7,1.));
+    float socket=length((face-float2(.433,.138))*float2(1.,.98));
+    float brow=length((face-float2(.391,.356))*float2(.7,1.));
     float mask=smoothstep(.35,.8,uv.z);
-    point.z+=mask*(.008*exp(-59.*brow*brow)-.005*exp(-43.*socket*socket));
+    point.z+=mask*(.008*exp(-47.*brow*brow)-.008*exp(-47.*socket*socket));
     normal=normalize(normal+float3(0,mask*(.25*exp(-34.*socket*socket)-.23*exp(-26.*brow*brow)),0));
-    point.y-=.008*smoothstep(.15,.55,uv.y)*saturate(uv.z);
-    float blaze=1.-smoothstep(.045,.19,abs(uv.x)+.084*uv.y);
-    color=mix(color,float3(.99,.88,.69),blaze*.49*smoothstep(.35,.76,uv.z));
+    point.y-=.004*smoothstep(.15,.55,uv.y)*saturate(uv.z);
+    float blaze=1.-smoothstep(.055,.29,abs(uv.x+.025*sin(uv.y*6.))+.16*uv.y);
+    color=mix(color,float3(.99,.88,.69),blaze*.74*smoothstep(.35,.76,uv.z));
     color*=1.-.47*smoothstep(.63,.93,abs(uv.x));
 
-    color*=1.-.79*(1.-smoothstep(.122,.307,socket))*saturate(uv.z*2.);
-    color=mix(color,float3(1.,.844,.621),.74*(1.-smoothstep(.036,.209,brow))*mask);
-    float cheek=length((face-float2(.54,-.22))*float2(1.,.89));
-    color=mix(color,float3(.975,.78,.54),.65*(1.-smoothstep(.05,.4,cheek))*mask);
-    point.z+=.008*mask*exp(-22.*cheek*cheek);
+    color*=1.-.64*(1.-smoothstep(.113,.282,socket))*saturate(uv.z*2.);
+    color=mix(color,float3(1.07,.919,.725),.97*(1.-smoothstep(.053,.19,brow))*mask);
+    float cheek=length((face-float2(.56,-.32))*float2(1.,.89));
+    color=mix(color,float3(1.,.865,.657),.92*(1.-smoothstep(.04,.495,cheek))*mask);
+    point.z+=mask*(.022*exp(-14.*cheek*cheek)+.019*exp(-19.*uv.x*uv.x-8.*(uv.y+.26)*(uv.y+.26)));
+    normal=normalize(normal+float3(0,.19*mask*exp(-13.*cheek*cheek),0));
     flow=float3(1.2*uv.x,1.52*uv.y-.16,-.95);
   } else if(id==4 || id==5) {
-    point.x*=1.+.12*uv.y;
-    point.z*=1.+.19*uv.y;
+    point.x*=1.+.26*uv.y;
+    point.z*=1.+.33*uv.y;
     point.z-=.015*uv.y*uv.y;
     point.x+=.006*sin(uv.z*5.+uv.y*2.);
     normal=normalize(normal+float3(0,0,-.33*cos(uv.z*5.+uv.y*2.)));
-    point.x+=(id==4 ? -1.:1.)*.012*(1.-uv.y*uv.y);
-    color=mix(color,coat.colorB,.11+.11*uv.y);
+    point.x+=(id==4 ? -1.:1.)*.007*(1.-uv.y*uv.y);
+    color=mix(color,coat.colorB,.23+.165*uv.y);
     flow=float3(.15*uv.x,-1.23,.23*uv.z+.15*sin(uv.y*5.+uv.z*9.));
     color*=.94+.08*sin(uv.z*6.+uv.y*1.6);
     color*=1.-.19*smoothstep(.22,.93,-uv.y);
   } else if(id==6 || id==7) {
-    point.x*=1.-.18*uv.z;
+    point.x*=1.-.236*uv.z;
+    point.y-=.004*uv.z;
+    color=mix(color,float3(1.,.888,.693),.64);
     point.z-=.006*uv.y;
     normal=normalize(normal+float3(0,.29*uv.z,0));
-    point.y-=.01*uv.x*uv.x;
+    point.y+=.003*uv.x*uv.x;
     color*=1.-.24*smoothstep(.45,.95,-uv.y);
-    point.y-=.004*uv.z;
-    flow=float3(uv.x,-.62,-.54);
-    color=mix(color,float3(.915,.704,.493),smoothstep(.0,.84,uv.y));
+    point.y-=.002*uv.z;
+    flow=float3(uv.x,-.54,-.67);
+    color=mix(color,float3(.983,.835,.638),smoothstep(.0,.84,uv.y));
     color*=1.-.31*smoothstep(.42,.97,-uv.y);
+  } else if(id==24 || id==25) {
+    // Roll a dark wet lid over the cornea into the warmer orbital fur.
+    // The opening follows the blink while the outer socket stays put.
+    float2 d=uv.xz;
+    float r=uv.y*.5+.5;
+    float outer=d.x*(id==24 ? -1.:1.);
+    float x=d.x*mix(.0205,.032,r);
+    float y=d.y*mix(part.radius.y*(d.y>0. ? .786:.74),.03,r);
+    y*=1.-.25*abs(outer);
+    y-=.0014*outer+.0014*outer*outer;
+    float z=mix(.007,-.014,r)+.0011*sin(tau*.5*r);
+    z-=x*(id==24 ? -.43:.43);
+    point=float3(x,y,z);
+    normal=normalize(float3(d.x*.48,d.y*.72,.85));
+    color=mix(float3(.089,.043,.033),float3(.452,.298,.185),smoothstep(.018,.28,r));
+    color=mix(color,float3(.925,.712,.465),smoothstep(.23,.83,r));
+    color*=.92-.04*d.y;
   } else if(id==22 || id==23) {
     // A soft upper lid follows the brow.
-    point.y*=1.-.22*abs(uv.x);
-    point.y+=(id==22 ? .0008:-.0008)*uv.x;
-    point.z-=(id==22 ? -.007:.007)*uv.x;
+    float outer=(id==22 ? -1.:1.)*uv.x;
+    point.y*=1.-.16*abs(outer);
+    point.y-=.0014*outer+.0014*outer*outer;
+    point.z-=.003*uv.y*uv.y;
+    point.z-=(id==22 ? -.010:.010)*uv.x;
     color*=1.-.74*smoothstep(.38,.86,uv.y);
   } else if(id==26) {
-    point.x*=1.+.225*uv.y;
+    point.x*=1.+.22*uv.y;
+    point.y-=.002*smoothstep(.22,.88,uv.y)+.001*exp(-24.*uv.x*uv.x);
+    point.z+=.004*exp(-18.*uv.x*uv.x)*saturate(-uv.y);
     point.z-=.003*exp(-43.*uv.x*uv.x)*saturate(-uv.y);
-    point.y-=.003*exp(-32.*uv.x*uv.x)*saturate(-uv.y);
+    point.y+=.003*uv.y*uv.y*saturate(-uv.y);
   } else if(id==29) {
-    point.y+=.01*uv.x*uv.x-.016*uv.z;
+    point.y+=.014*uv.x*uv.x-.013*uv.z;
+    point.y-=.008*smoothstep(.35,.91,-uv.z);
+    point.x*=1.-.18*abs(uv.y);
+    point.y-=.004*smoothstep(.28,.92,uv.z);
+    point.x*=1.-.25*uv.z;
     color*=.89+.31*uv.x*uv.x;
   } else if(id==30) {
     // Sweep a shallow, grooved cross-section over the lip and around
@@ -211,25 +246,26 @@ SurfacePoint puppySurface(uint id,float3 uv,constant View& view) {
     float u=.5+.5*uv.y;
     float t=view.eyeTime.w*tau/40.;
     float pant=.5+.5*sin(71.*t+.9*sin(17.*t));
-    float reach=(.78+.17*pant+.05*view.gait.x)*(1.-.93*view.gesture.y);
+    float listen=listening(view,t);
+    float reach=(.72+.21*pant+.07*view.gait.x)*(1.-view.gesture.y)*(1.-.99*listen);
     float curve=1.33*u;
     float wide=sqrt(saturate(1.-uv.y*uv.y));
     float x=uv.x/max(.0001,wide);
     float groove=exp(-106.*x*x)*(1.-smoothstep(.62,.95,u));
     float y=uv.z*.008-wide*(.004*groove+.004*x*x);
-    point=float3(.021*uv.x+.006*u*u*sin(39.*t),
-      -.068*u*u*reach+y*cos(curve),
+    point=float3(.023*uv.x+.005*u*u*sin(39.*t),
+      -.060*u*u*reach+y*cos(curve),
       .071*sin(curve)*reach+y*sin(curve));
     normal=normalize(float3(uv.x*.54-.20*groove*sign(x),
       uv.z*cos(curve)-uv.y*sin(curve)*.34, uv.z*sin(curve)+uv.y*cos(curve)*.34));
-    color=mix(float3(.46,.129,.15),float3(.881,.465,.454),smoothstep(.19,.82,u));
+    color=mix(float3(.46,.129,.15),float3(.929,.518,.509),smoothstep(.19,.82,u));
     color*=1.-.16*groove;
     color+=float3(.12,.078,.073)*exp(-45.*(abs(x)-.27)*(abs(x)-.27))*smoothstep(.46,.79,u);
   } else if(id==45) {
-    point.y-=.017*uv.z;
-    point.x*=1.-.27*uv.z;
+    point.y-=.015*uv.z;
+    point.x*=1.-.39*uv.z;
     flow=float3(uv.x,.4,-1.);
-    color=mix(float3(.97,.793,.589),color,smoothstep(.02,.84,uv.y));
+    color=mix(float3(1.,.885,.71),color,smoothstep(.07,.93,uv.y));
   } else if(id==31) {
     point.xz*=1.+.49*uv.y*uv.y;
     normal=normalize(float3(uv.x,uv.y*.42,uv.z));
@@ -281,14 +317,14 @@ SurfacePoint puppySurface(uint id,float3 uv,constant View& view) {
     // with an additional delayed bend in the last third.
     Patch skull=puppyPatch(3,view);
     float side=id==4 ? -1.:1.;
-    float3 hinge=skull.center+skull.basis*float3(side*.096,.055,-.008);
+    float3 hinge=skull.center+skull.basis*float3(side*.106,.061,-.012);
     float3x3 base=skull.basis*turnZ(.12*side);
     float w=smoothstep(-.66,.47,-uv.y);
     frame=base*(1.-w)+part.basis*w;
     float bend=.19*view.gait.x*cos(2.*view.dog.w-2.35+side*.4);
     float3x3 tip=part.basis*turnX(bend);
     float f=smoothstep(.15,.95,-uv.y);
-    local=mix(hinge+frame*(point-float3(0,.076,0)),
+    local=mix(hinge+frame*(point-float3(0,.081,0)),
               part.center+tip*point,f);
     frame=frame*(1.-f)+tip*f;
   } else if(id>=10 && id<22 && (id-10)%3==0) {
@@ -309,7 +345,7 @@ SurfacePoint puppySurface(uint id,float3 uv,constant View& view) {
   float sun=dot(light,n);
   float rim=pow(1.-saturate(dot(eye,n)),3.)*saturate(sun+.26);
   float ao=.58+.42*smoothstep(.042,.29,p.y);
-  color*=ao*(float3(.479,.473,.492)+float3(.531,.485,.423)*smoothstep(-.54,1.,sun));
+  color*=ao*(float3(.503,.487,.491)+float3(.529,.504,.459)*smoothstep(-.54,1.,sun));
   if(id<3) {
     float shadow=1.-smoothstep(.132,.34,distance(local,puppyPatch(3,view).center));
     color*=1.-.235*shadow;
@@ -318,15 +354,23 @@ SurfacePoint puppySurface(uint id,float3 uv,constant View& view) {
   if(id<22 || id==45) {
     color+=float3(.106,.092,.057)*rim;
     color+=float3(.034,.034,.038)*saturate(n.y);
-    if(id==6 || id==7 || id==45) color*=1.-.37*smoothstep(.58,.98,uv.z)*saturate(uv.y+.51);
+    if(id==6 || id==7 || id==45) color*=1.-.32*smoothstep(.58,.98,uv.z)*saturate(uv.y+.51);
   } else if(id==22 || id==23) {
     float spec=pow(saturate(dot(n,normalize(eye+light))),48.);
-    float iris=smoothstep(.44,.57,length(uv.xy))*(1.-smoothstep(.75,.92,length(uv.xy)));
+    float t=view.eyeTime.w*tau/40.;
+    float shift=.074*sin(17.*t);
+    float2 irisUV=uv.xy-float2(shift+(id==22 ? .098:-.098),-.036+.053*sin(13.*t));
+    float iris=smoothstep(.365,.484,length(irisUV))*(1.-smoothstep(.714,.878,length(irisUV)));
     color*=.29+.48*iris;
-    color+=float3(.324,.153,.045)*smoothstep(-.05,.58,-uv.y)*iris;
-    color+=float3(.19,.224,.267)*smoothstep(.38,.9,n.y)+.95*spec;
-  } else if(id==24 || id==25) color=float3(1.1);
-  else if(id==26 || id==32) {
+    color+=float3(.378,.183,.068)*smoothstep(-.05,.58,-uv.y)*iris;
+    color+=float3(.178,.218,.282)*smoothstep(.22,.84,n.y)+.115*spec;
+    float2 glint=uv.xy-float2(-.3,-.17);
+    color+=float3(.22,.165,.11)*exp(-133.*dot(glint,glint));
+    float2 sky=uv.xy-float2(.19,.28);
+    color+=float3(1.6,1.63,1.68)*exp(-87.*dot(sky,sky));
+    float2 pin=uv.xy-float2(-.18,.34);
+    color+=.49*exp(-202.*dot(pin,pin));
+  } else if(id==26 || id==32) {
     color+=.29*pow(saturate(dot(n,normalize(eye+light))),21.);
     if(id==26) color+=.052*rand01(uint((uv.x+1.)*128.)+257*uint((uv.y+1.)*128.));
     color+=float3(.057,.071,.091)*saturate(n.y);
@@ -379,7 +423,10 @@ vertex Sprig puppySkin(uint v [[vertex_id]],uint i [[instance_id]],
   uint id=i/24;
   uint j=(i%24+(v&1))*32+(v/2)%32;
   bool coated=id<22 || id==45;
-  SurfacePoint point=coated ? skin[patchBase(id)+j] : puppySurface(id,patchUV(j),view);
+  float3 uv=patchUV(j);
+  // Lids are rings. Preserve the angle at both rims even at the poles.
+  if(id==24 || id==25) uv.xz=direction(tau*float(j%32)/32.);
+  SurfacePoint point=coated ? skin[patchBase(id)+j] : puppySurface(id,uv,view);
   float3 color=point.color*(coated ? .883:1.);
   return {view.vp*float4(point.position,1),color,float2(0),puppyMaterial};
 }
@@ -462,7 +509,7 @@ vertex Sprig puppyFur(uint v [[vertex_id]],uint i [[instance_id]],constant View&
   }
   color+=float3(.046,.036,.023)*guard*u;
   if(id==4 || id==5) color*=.956+.104*wave;
-  color+=float3(.172,.159,.136)*sheen*(.31+.69*u);
+  color+=float3(.16,.149,.126)*sheen*(.31+.69*u);
   color+=float3(.55,.375,.182)*region.transmission*edge*u;
   return {view.vp*float4(p,1),color,float2(side,u),puppyMaterial};
 }
