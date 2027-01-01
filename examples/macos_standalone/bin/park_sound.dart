@@ -93,6 +93,8 @@ double parkGust(double x, double z, double seconds) {
   return ((push - .05) / .36).clamp(0, 1);
 }
 
+double _square(double x) => x * x;
+
 Sound _paw0() => Sounds.paw(0);
 Sound _paw1() => Sounds.paw(1);
 Sound _paw2() => Sounds.paw(2);
@@ -175,7 +177,6 @@ Soundscape parkSoundscape({bool puppy = true, List<Footfall>? dash}) {
     recipes: {
       'wind': Sounds.wind,
       'leaves': Sounds.leaves,
-      'grass': Sounds.grass,
       'lapping': Sounds.lapping,
       'city': Sounds.city,
       'robin': Sounds.robin,
@@ -206,60 +207,44 @@ Soundscape parkSoundscape({bool puppy = true, List<Footfall>? dash}) {
       );
     },
     ambience: [
+      // Squared, so the air rests between gusts.
       Ambience(
         'wind',
-        level: (t, e) => .16 + .5 * parkGust(e.position.x, e.position.z, t),
+        level: (t, e) =>
+            .03 + .4 * _square(parkGust(e.position.x, e.position.z, t)),
         pitch: (t, e) => .92 + .16 * parkGust(e.position.x, e.position.z, t),
       ),
       Ambience(
         'leaves',
-        level: (t, _) => .22 + .95 * parkGust(_elm.x, _elm.z, t),
+        level: (t, _) => 1.1 * _square(parkGust(_elm.x, _elm.z, t)),
         position: (_, _) => _elm,
         attenuation: tree,
       ),
-      // The meadow bends first where the gust arrives.
-      for (final x in [-1.6, 1.6])
-        Ambience(
-          'grass',
-          level: (t, e) => .05 + .3 * parkGust(e.position.x + x, -1.5, t),
-          pitch: (_, _) => x < 0 ? 1 : 1.07,
-          position: (_, e) => Vector3(e.position.x + x, .1, e.position.z - 1.5),
-          attenuation: near,
-        ),
       Ambience(
         'lapping',
-        level: (_, _) => .5,
+        level: (_, _) => .3,
         position: (_, _) => Vector3(3, -3, -16),
         attenuation: tree,
       ),
-      Ambience('city', level: (_, _) => .12),
-      if (puppy || dash != null)
-        // Blades brushing along the legs.
-        Ambience(
-          'grass',
-          level: (t, _) => .55 * (animal(t).speed / 2.5).clamp(0, 1),
-          pitch: (_, _) => .88,
-          position: (t, _) => animal(t).at,
-          attenuation: near,
-        ),
+      Ambience('city', level: (_, _) => .05),
       if (puppy)
         Ambience(
           'pant',
-          // Louder facing the camera at rest. The nose is busy when sniffing.
-          level: (t, _) =>
-              (.17 + .34 * animal(t).rest) * (1 - sniffing(t).clamp(0, 1)),
+          // Heard at rest. Steps take over on the move, and the nose is busy
+          // when sniffing.
+          level: (t, _) => .14 * animal(t).rest * (1 - sniffing(t).clamp(0, 1)),
           position: (t, _) => animal(t).at,
           attenuation: near,
         ),
     ],
     cues: [
-      for (final (i, f) in prints.paws.indexed) step(f, i, 'paw', .3),
-      for (final (i, f) in steps.indexed) step(f, i, 'foot', .46),
+      for (final (i, f) in prints.paws.indexed) step(f, i, 'paw', .21),
+      for (final (i, f) in steps.indexed) step(f, i, 'foot', .38),
       for (final f in prints.jumps)
         (
           time: f.time,
           sound: 'landing',
-          gain: .5,
+          gain: .26,
           pitch: 1.0,
           position: Vector3(f.x, .03, f.z),
           attenuation: near,
@@ -269,24 +254,20 @@ Soundscape parkSoundscape({bool puppy = true, List<Footfall>? dash}) {
           (
             time: t,
             sound: 'sniff',
-            gain: .22,
+            gain: .15,
             pitch: 1.0,
             position: animal(t).at,
             attenuation: near,
           ),
-      bird(1.4, 'robin', _elm, .2),
-      bird(5.2, 'chickadee', hedge, .13),
-      bird(8.6, 'sparrow', behind, .12),
-      bird(10.3, 'robin', _elm, .17, 1.06),
-      bird(13.9, 'gull', shore, .1),
-      bird(17.2, 'chickadee', hedge, .15, .98),
-      bird(18.8, 'chickadee', _elm, .09, 1.03),
-      bird(21.7, 'robin', behind, .14, .95),
-      bird(25.4, 'sparrow', _elm, .16, 1.04),
-      bird(28.3, 'robin', _elm, .2, 1.02),
-      bird(31.8, 'gull', Vector3(-9, 6, -20), .09, .94),
-      bird(33.6, 'sparrow', hedge, .1, .97),
-      bird(36.2, 'chickadee', _elm, .14),
+      // Few enough to leave room between them.
+      bird(1.4, 'robin', _elm, .09),
+      bird(6.2, 'chickadee', hedge, .06),
+      bird(10.9, 'robin', behind, .07, .95),
+      bird(16.4, 'sparrow', hedge, .06),
+      bird(21.7, 'robin', _elm, .08, 1.04),
+      bird(26.2, 'gull', shore, .07, .94),
+      bird(30.6, 'chickadee', _elm, .06, .98),
+      bird(35.4, 'robin', _elm, .08),
     ],
   );
 }

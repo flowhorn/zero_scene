@@ -91,7 +91,6 @@ Soundscape downtownSoundscape() {
       'car': Sounds.car,
       'ferry': Sounds.ferry,
       'leaves': Sounds.leaves,
-      'grass': Sounds.grass,
       'gull': Sounds.gull,
       'sparrow': Sounds.sparrow,
       'horn': Sounds.horn,
@@ -106,17 +105,16 @@ Soundscape downtownSoundscape() {
       Ambience(
         'wind',
         // Calm at walking pace, strong at speed and above the roofs.
-        level: (t, e) =>
-            .12 + .5 * math.pow(speed(e), .8) + .16 * _ease(e.position.y / 200),
+        level: (t, e) => .04 + .22 * speed(e) + .05 * _ease(e.position.y / 200),
         pitch: (t, e) => .88 + .42 * speed(e),
       ),
       Ambience(
         'water',
-        level: (t, e) => .95 * river(e.position) * low(e.position.y, 14),
+        level: (t, e) => .5 * river(e.position) * low(e.position.y, 14),
       ),
       Ambience(
         'lapping',
-        level: (_, _) => .5,
+        level: (_, _) => .28,
         // The nearest point of the sea wall.
         position: (_, e) => Vector3(e.position.x, .5, bank(e.position.x) + 1),
         attenuation: still,
@@ -124,13 +122,13 @@ Soundscape downtownSoundscape() {
       Ambience(
         'city',
         level: (t, e) =>
-            (.2 + .5 * _ease((bank(e.position.x) + 60 - e.position.z) / 260)) *
+            (.08 + .2 * _ease((bank(e.position.x) + 60 - e.position.z) / 260)) *
             (.45 + .55 * low(e.position.y, 90)),
       ),
       for (final (i, (x, z)) in _streets.indexed)
         Ambience(
           'street',
-          level: (_, _) => 1.2,
+          level: (_, _) => .8,
           pitch: (_, _) => 1 + .05 * i,
           position: (_, _) => Vector3(x, 1, z),
           attenuation: street,
@@ -140,7 +138,7 @@ Soundscape downtownSoundscape() {
           'car',
           level: (t, _) {
             final u = trafficProgress(route, t - riverSeconds);
-            return .3 + 1.3 * _ease(8 * u) * _ease(8 * (1 - u));
+            return .1 + .7 * _ease(8 * u) * _ease(8 * (1 - u));
           },
           pitch: (_, _) => .92 + .06 * route,
           position: (t, _) => vehicleAt(route, t),
@@ -148,7 +146,7 @@ Soundscape downtownSoundscape() {
         ),
       Ambience(
         'ferry',
-        level: (_, _) => .6,
+        level: (_, _) => .5,
         position: (t, _) => vehicleAt(ferryRoute, t),
         attenuation: wide,
       ),
@@ -156,7 +154,6 @@ Soundscape downtownSoundscape() {
       for (final (sound, x, y, z, gain) in [
         ('leaves', 262.0, 10.0, 328.0, .9),
         ('leaves', 284.0, 10.0, 334.0, .7),
-        ('grass', 271.0, 4.0, 336.0, .6),
       ])
         Ambience(
           sound,
@@ -175,30 +172,27 @@ Soundscape downtownSoundscape() {
         ),
     ],
     cues: [
-      cue(.9, 'gull', beside(.9, -14, 11, -24), .3),
+      cue(.9, 'gull', beside(.9, -14, 11, -24), .2),
       cue(
         2.1,
         'shipHorn',
         vehicleAt(ferryRoute, 3),
-        .36,
+        .2,
         attenuation: AudioAttenuation(minDistance: 190, dopplerFactor: 0),
       ),
-      cue(6.4, 'gull', Vector3(300, 24, 380), .3, pitch: 1.05),
-      cue(8.4, 'sparrow', Vector3(262, 11, 328), .42),
-      cue(10.6, 'sparrow', Vector3(286, 10, 322), .36, pitch: .95),
-      cue(15.6, 'horn', Vector3(150, 2, 60), .95),
+      cue(6.4, 'gull', Vector3(300, 24, 380), .2, pitch: 1.05),
+      cue(8.4, 'sparrow', Vector3(262, 11, 328), .15),
+      cue(15.6, 'horn', Vector3(150, 2, 60), .45),
       cue(
         18.2,
         'siren',
         Vector3(-60, 4, -420),
-        .5,
+        .22,
         attenuation: AudioAttenuation(minDistance: 110, dopplerFactor: 0),
       ),
-      cue(21.3, 'horn', Vector3(236, 2, -238), .85, pitch: .93),
-      cue(24.2, 'horn', Vector3(338, 2, -322), .42, pitch: 1.08),
-      cue(24.75, 'horn', Vector3(338, 2, -322), .46, pitch: 1.08),
-      cue(36.6, 'gull', Vector3(740, 30, 740), .36, pitch: .96),
-      cue(38.9, 'gull', beside(38.9, 18, 13, -20), .26, pitch: 1.03),
+      cue(21.3, 'horn', Vector3(236, 2, -238), .4, pitch: .93),
+      cue(36.6, 'gull', Vector3(740, 30, 740), .22, pitch: .96),
+      cue(38.9, 'gull', beside(38.9, 18, 13, -20), .16, pitch: 1.03),
     ],
   );
 }

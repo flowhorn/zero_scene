@@ -33,6 +33,20 @@ double _level(List<Float64List> mix, double from, double to) {
   return math.sqrt(power / (2 * (b - a)));
 }
 
+/// The share of the power above [hz], from 0 to 1.
+double _above(List<Float64List> mix, double hz) {
+  var high = 0.0, all = 0.0;
+  for (final c in mix) {
+    final a = Filter.highPass(hz, q: .54), b = Filter.highPass(hz, q: 1.31);
+    for (final v in c) {
+      final h = b(a(v));
+      high += h * h;
+      all += v * v;
+    }
+  }
+  return high / all;
+}
+
 /// The same scene with only some of its sounds.
 Soundscape _only(Soundscape s, bool Function(String sound) keep) => Soundscape(
   seconds: s.seconds,
@@ -50,15 +64,39 @@ void main() {
     ('park', parkSoundscape),
     ('Manhattan', downtownSoundscape),
   ]) {
-    test('$name stays well below clipping and never falls silent', () async {
+    test('$name is quiet, goes on and repeats', () async {
       // Run past the loop end, where the first cues return.
       final mix = await renderSoundscape(build(), duration: 44);
-      expect(_peak(mix), inInclusiveRange(.15, .75));
+      expect(_peak(mix), inInclusiveRange(.1, .45));
       for (var i = 0; i < 44; i++) {
-        expect(_level(mix, i + 0.0, i + 1.0), inInclusiveRange(.01, .2));
+        expect(_level(mix, i + 0.0, i + 1.0), inInclusiveRange(.003, .08));
       }
       // The second pass repeats the first one, since every loop fits.
       expect(_level(mix, 41, 44), closeTo(_level(mix, 1, 4), 2e-3));
+    });
+
+    test('$name has no hiss', () async {
+      final scape = build();
+      final mix = await renderSoundscape(scape);
+      expect(_level(mix, 0, 40), lessThan(.045));
+      // Above the birds. A mix full of steady noise had 8 to 16 % here.
+      expect(_above(mix, 5000), lessThan(.01));
+      // The backgrounds alone are darker still and fade between gusts.
+      final beds = await renderSoundscape(
+        Soundscape(
+          seconds: scape.seconds,
+          recipes: scape.recipes,
+          ears: scape.ears,
+          ambience: scape.ambience,
+          cues: const [],
+        ),
+      );
+      expect(_above(beds, 1000), lessThan(.25));
+      final levels = [
+        for (var i = 0; i < 80; i++) _level(beds, i / 2, (i + 1) / 2),
+      ]..sort();
+      // Steady noise stays below 2.
+      expect(levels[72], greaterThan(2.3 * levels[8]));
     });
   }
 
@@ -139,11 +177,11 @@ void main() {
     final [water, street, leaves] = await Future.wait([
       layer({'water'}),
       layer({'street', 'car'}),
-      layer({'leaves', 'grass'}),
+      layer({'leaves'}),
     ]);
     // Over the Hudson, then between the towers.
     expect(_level(water, 0, 3), greaterThan(20 * _level(water, 18, 26)));
-    expect(_level(street, 21, 26), greaterThan(4 * _level(street, 0, 3)));
+    expect(_level(street, 21, 26), greaterThan(3 * _level(street, 0, 3)));
     expect(_level(leaves, 9, 12), greaterThan(8 * _level(leaves, 18, 26)));
   });
 

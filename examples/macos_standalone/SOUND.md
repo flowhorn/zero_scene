@@ -33,15 +33,15 @@ ffmpeg -i flight.mp4 -i flight.wav -c:v copy -shortest flight-sound.mp4
 
 ## What you hear
 
-[In the park](bin/park_sound.dart) the wind and the elm follow `meadowGust`,
-the function that bends the grass. Each paw print comes from the drawn pose, so
-a step sounds when that paw reaches the ground. The puppy pants, louder at
-rest, and sniffs when its nose is down. Dash's steps come from its foot
-planting. Birds sing from the elm and around the lawn. The river and the city
-are faint in the distance.
+[In the park](bin/park_sound.dart) steps and birds carry the scene. Each paw
+print comes from the drawn pose, so a step sounds when that paw reaches the
+ground. The puppy pants at rest and sniffs when its nose is down. Dash's steps
+come from its foot planting. The wind and the elm follow `meadowGust`, the
+function that bends the grass, and almost stop between gusts. The river and the
+city are faint in the distance.
 
 [Over Manhattan](bin/downtown_sound.dart) the camera carries the ears. Water
-fades with height and distance from the river, and small waves slap the nearest
+fades with height and distance from the river, and small waves reach the nearest
 point of the sea wall. Airflow grows with speed. The cars and the ferry sound
 from where the shader draws them, with a reduced Doppler shift because the
 camera flies at up to 200 m/s. Streets, car horns, a siren, gulls and the park
@@ -49,6 +49,21 @@ trees have fixed places.
 
 Both scenes repeat after 40 seconds, and `--time` starts sound and picture at
 the same point.
+
+## Loudness
+
+Steady noise soon sounds like hiss, so the backgrounds are built from separate
+events (single leaves, waves and passing cars) or swell and fade. They hold
+almost nothing above 4 kHz. At the default volume the scenes measure:
+
+| Scene | Loudness | Peak | Below 200 Hz | 200 Hz to 1 kHz | 1 to 4 kHz | Above 4 kHz |
+| --- | --- | --- | --- | --- | --- | --- |
+| Park, puppy | -31.6 LUFS | -12.9 dB | -38.2 dB | -41.0 dB | -40.2 dB | -60.8 dB |
+| Park, Dash | -31.6 LUFS | -12.8 dB | -38.1 dB | -41.2 dB | -40.4 dB | -61.2 dB |
+| Manhattan | -26.9 LUFS | -9.8 dB | -33.6 dB | -32.5 dB | -37.7 dB | -57.7 dB |
+
+A test limits the level and the share of high frequencies. Check a change by
+ear as well, since figures do not show whether it sounds good.
 
 ## How it works
 

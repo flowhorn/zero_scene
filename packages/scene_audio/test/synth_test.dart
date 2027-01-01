@@ -7,7 +7,6 @@ import 'package:test/test.dart';
 final _loops = <String, Sound Function()>{
   'wind': Sounds.wind,
   'leaves': Sounds.leaves,
-  'grass': Sounds.grass,
   'water': Sounds.water,
   'lapping': Sounds.lapping,
   'city': Sounds.city,
