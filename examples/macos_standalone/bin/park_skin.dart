@@ -90,14 +90,31 @@ final class PuppySkin {
   late final _filter = SurfaceFilter(positions.length, triangles);
 
   /// How much each vertex belongs to each region. Soft along the borders, so
-  /// the coat changes gradually from one region to the next.
+  /// the coat changes gradually from one region to the next. The borders are
+  /// tighter around the muzzle, where the fur is far shorter than on the head.
   late final Float64List influence = () {
     final width = puppyRegionNames.length;
     final values = Float64List(positions.length * width);
     for (final (i, region) in regions.indexed) {
       values[i * width + region] = 1;
     }
-    return _filter.smooth(values, width, 10);
+    final soft = _filter.smooth(values, width, 10);
+    final short = [
+      for (final name in const ['leftMuzzle', 'rightMuzzle', 'chin', 'bridge'])
+        puppyRegionNames.indexOf(name),
+    ];
+    for (var i = 0; i < soft.length; i += width) {
+      final share = short.fold(0.0, (sum, region) => sum + soft[i + region]);
+      if (share < .01) continue;
+      var total = 0.0;
+      for (var j = i; j < i + width; j++) {
+        total += soft[j] = math.pow(soft[j], 1 + 3 * share).toDouble();
+      }
+      for (var j = i; j < i + width; j++) {
+        soft[j] /= total;
+      }
+    }
+    return soft;
   }();
 
   /// How much of each vertex lies in the shadow region below the head.
@@ -306,6 +323,7 @@ Uint32List bindPuppyCoat(
           skin,
           root,
           groom,
+          r,
           ids,
           fields,
           head,
@@ -332,13 +350,15 @@ Uint32List bindPuppyCoat(
   return words;
 }
 
-/// Mixes the shape of a strand from all regions around its root.
+/// Mixes the shape of a strand from all regions around its root. Its [own]
+/// region always counts, even at the lips where the bare mouth takes over.
 void _style(
   Float32List out,
   int base,
   PuppySkin skin,
   TriangleBinding root,
   SurfaceGroom groom,
+  int own,
   List<int> ids,
   List<GuideField> fields,
   Vector3 head,
@@ -352,10 +372,11 @@ void _style(
   var total = 0.0, onHead = 0.0, onRuff = 0.0, wavy = 0.0;
   for (final (r, region) in groom.regions.indexed) {
     final id = ids[r];
-    final share =
+    var share =
         skin.influence[a * width + id] * u +
         skin.influence[b * width + id] * v +
         skin.influence[c * width + id] * w;
+    if (r == own) share = math.max(share, .01);
     if (share < .01) continue;
     total += share;
     if (region.surface == 'head') onHead += share;

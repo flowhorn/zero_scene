@@ -43,7 +43,7 @@ a rest length, loft, clump strength, guard hair fraction, sheen and transmission
 `groom.rootAt(index)` resolves the region, seed and jittered domain coordinates.
 The calling app maps these coordinates onto a surface and supplies the
 comb direction. The [park puppy](../../examples/macos_standalone/PARK.md)
-uses longitude and sine latitude on moving patches.
+instead spreads each layer's strands by area over a skinned mesh.
 
 Apps can build these objects directly or use the optional
 [scene_formats_groom](../scene_formats_groom) reader and writer.

@@ -22,7 +22,9 @@ void main() {
   final coat = readGroom(coatFile.readAsBytesSync());
   final anchors = guideAnchors(coat, model.readAsBytesSync());
   final skin = buildPuppy(coat, model);
-  rebind(coat, anchors, skin, coatFile);
+  // Projecting again would only add rounding, so an unchanged mesh keeps its
+  // guides and the build gives the same files every time.
+  if (coat.topology != skin.topology) rebind(coat, anchors, skin, coatFile);
   stdout.writeln(
     '${skin.positions.length} vertices, ${skin.triangles.length} triangles',
   );

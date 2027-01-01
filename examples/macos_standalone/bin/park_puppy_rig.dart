@@ -169,7 +169,11 @@ final class ParkPuppy {
 
     // The bind pose has an open mouth, so closing it turns the jaw up.
     final shut = 1 - open * (.65 + .45 * pant);
-    place('Jaw', carried('Head', 'Jaw'), head * turnX(-.17 * shut) as Matrix4);
+    place(
+      'Jaw',
+      carried('Head', 'Jaw') + head.transform3(Vector3(0, .009 * shut, 0)),
+      head * turnX(-.17 * shut) as Matrix4,
+    );
 
     for (final (name, side) in const [('L', -1.0), ('R', 1.0)]) {
       final flap =

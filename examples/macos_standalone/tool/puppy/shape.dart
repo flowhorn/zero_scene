@@ -339,7 +339,7 @@ final class PuppyShape {
       blaze * .74 * _smooth(.35, .76, uv.z),
     );
     color *= 1 - .47 * _smooth(.63, .93, uv.x.abs());
-    color *= 1 - .64 * (1 - _smooth(.113, .282, socket)) * _unit(uv.z * 2);
+    color *= 1 - .5 * (1 - _smooth(.113, .282, socket)) * _unit(uv.z * 2);
     color = _mix(
       color,
       Vector3(1, .919, .725),
@@ -600,6 +600,16 @@ final class PuppyShape {
     }
     final total = votes.values.fold(0.0, (a, b) => a + b);
     color.scale(1 / total);
+    // Shade the creases between the muzzle pads and around them.
+    final [left, right] = [for (final pad in _muzzle) pad.distance(p)];
+    final pads = math.min(left, right);
+    final rest = math.min(_head.distance(p), _bridge.distance(p));
+    double crease(double a, double b) =>
+        math.exp(-(a - b).abs() / .003) *
+        (1 - _smooth(.002, .008, math.min(a, b) - nearest));
+    color.scale(
+      (1 - .3 * crease(left, right)) * (1 - .24 * crease(pads, rest)),
+    );
     var region = votes.entries.reduce((a, b) => a.value > b.value ? a : b).key;
     if (_mouth.distance(p) < .0012) {
       region = 'mouth';
