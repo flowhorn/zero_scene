@@ -11,6 +11,7 @@ import 'package:zero_scene_gpu/gpu_backend.dart' as gpu;
 
 import 'downtown.dart';
 import 'downtown_stats.dart';
+import 'park_dash.dart';
 import 'park_grass.dart';
 import 'park_puppy.dart';
 import 'park_skin.dart';
@@ -56,12 +57,16 @@ Future<MetalStrandLayer> meadow(
   int width,
   int height, {
   bool puppy = true,
+  ParkDash? dash,
 }) async {
+  // Both animals use the preparation pass and the grass shadow.
+  if (dash != null) puppy = false;
   Future<String> shader(String name) async => utf8.decode(
     Uint8List.sublistView(await backend.assets.load('assets/$name.metal')),
   );
   final source = StringBuffer();
-  if (puppy) source.writeln('#define PARK_PUPPY 1');
+  if (puppy || dash != null) source.writeln('#define PARK_ANIMAL 1');
+  if (dash != null) source.writeln('#define PARK_DASH 1');
   source.writeln(await shader('park'));
   source.writeln(parkGrassShader);
   final groom = puppy
@@ -79,12 +84,25 @@ Future<MetalStrandLayer> meadow(
     source.writeln('constant StrandField coat = ${strandField(puppyCoat)};');
     source.writeln(await shader('puppy'));
   }
+  if (dash != null) {
+    source.writeln(parkGroundShader);
+    source.writeln('constant uint dashVertices = ${dash.vertexCount}u;');
+    source.writeln(await shader('dash'));
+  }
   return MetalStrandLayer(
     backend,
     width,
     height,
     source: source.toString(),
-    preparation: groom == null
+    material: dash?.colors,
+    preparation: dash != null
+        ? (
+            kernel: 'skinDash',
+            count: dash.vertexCount,
+            stride: 32,
+            bindings: dash.bindings(),
+          )
+        : groom == null
         ? null
         : (
             kernel: 'skinPuppy',
@@ -106,6 +124,10 @@ Future<MetalStrandLayer> meadow(
       (vertex: 'leaves', vertices: 8, count: 16 * 64 * 32),
       (vertex: 'fallingLeaves', vertices: 14, count: 64),
       (vertex: 'flowers', vertices: 10, count: 720 * 16),
+      if (dash != null) ...[
+        (vertex: 'soil', vertices: 2 * 129, count: 112),
+        (vertex: 'dashSkin', vertices: 3, count: dash.triangleCount),
+      ],
       if (groom != null) ...[
         (vertex: 'puppySkin', vertices: 66, count: 46 * 24),
         (vertex: 'puppyWhisker', vertices: 10, count: whiskerCount),
@@ -120,7 +142,8 @@ Future<MetalStrandLayer> meadow(
 }
 
 Future<void> runPark(MetalBackend backend, List<String> args) async {
-  final puppy = !args.contains('--no-puppy');
+  final withDash = args.contains('--dash');
+  final puppy = !withDash && !args.contains('--no-puppy');
   final uhd = args.contains('--4k');
   final width = uhd ? 3840 : downtownWidth,
       height = uhd ? 2160 : downtownHeight;
@@ -145,16 +168,23 @@ Future<void> runPark(MetalBackend backend, List<String> args) async {
       : null;
   MetalStrandLayer? layer;
   try {
-    final grass = layer = await meadow(backend, width, height, puppy: puppy);
+    final dash = withDash ? await ParkDash.load(backend) : null;
+    final grass = layer = await meadow(
+      backend,
+      width,
+      height,
+      puppy: puppy,
+      dash: dash,
+    );
     await city.warmUp(backdrop, parkCamera(start, puppy: puppy).city);
     Future<void> draw(gpu.Texture color, Duration elapsed) async {
-      final camera = parkCamera(
-        start + elapsed.inMicroseconds / 1e6,
-        puppy: puppy,
-      );
+      final seconds = start + elapsed.inMicroseconds / 1e6;
+      final camera = parkCamera(seconds, puppy: puppy);
+      dash?.advance(seconds);
+      final constants = dash?.constants(camera.lawn) ?? camera.lawn;
       Future<void> drawCity() => city.renderer.draw(backdrop, camera.city);
       Future<void> drawPark() =>
-          grass.draw(color, backdrop, camera.lawn, overlay: hud?.texture);
+          grass.draw(color, backdrop, constants, overlay: hud?.texture);
       if (hud == null) {
         await drawCity();
         return drawPark();

@@ -16,6 +16,8 @@ dependencies:
     path: ../../packages/scene3d
   scene_groom:
     path: ../../packages/scene_groom
+  scene_character:
+    path: ../../packages/scene_character
   scene_formats_groom:
     path: ../../packages/scene_formats_groom
   scene_metal:

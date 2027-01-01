@@ -6,6 +6,7 @@ Run these commands from `examples/macos_standalone` after the [usual setup](READ
 dart run bin/main.dart --park --stats
 dart run bin/main.dart --park --headless --time=14.2
 dart run bin/main.dart --park --no-puppy
+dart run bin/main.dart --park --dash
 ```
 
 The camera glides just above the grass for 40 seconds, then repeats. Use
@@ -55,6 +56,31 @@ normal and comb to orient its curve. Nearby tips gather around a shared
 mesh corner. Five of the 36 layers provide shorter, softer underfur.
 The body is still a set of procedural patches. See [the fur notes](FUR.md)
 for reference material and limits.
+
+## Dash
+
+`--dash` replaces the puppy with the rigged Dash model from the Scene
+examples. Dash idles, walks and runs laps on a worn track over small mounds.
+Try `--time=24` for a close view while it stands still or `--time=12` for
+the run. [assets/dash.glb](assets/dash.glb) links into the Scene submodule.
+
+Scene loads the skeleton, skin and clips. The reusable movement lives in
+[scene_character](../../packages/scene_character). It mixes the clips by
+speed, holds each standing foot in place, tilts it to the slope and bends
+the leg with two-bone IK. [The park adapter](bin/park_dash.dart) supplies
+the route, the mounds and the joint names.
+
+The pose is simulated in steps of up to 1/120 second. `--time` plays a
+two-second run-up first, so the feet have settled in a still image.
+
+[The shader](assets/dash.metal) skins 6,047 vertices in one compute pass
+with Scene's weights. Dash shares the depth buffer with the grass, so blades
+can cover its feet. The mounds are generated for Dart and Metal from one
+list, which keeps the feet and the visible ground together.
+
+[The tests](test/dash_test.dart) follow both feet through the whole loop.
+Dash does not lean into turns, and a standing foot can still swivel while
+the body turns.
 
 ## How the scene works
 

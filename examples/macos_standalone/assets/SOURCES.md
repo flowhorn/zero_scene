@@ -52,6 +52,10 @@ The following photographs from Wikimedia Commons were cropped, perspective corre
 
 To rebuild, save the original JPEGs under the input names above and run `dart tool/build_facades.dart /path/to/photos`. The originals are unnecessary at runtime.
 
+## Dash
+
+`dash.glb` links to the example model in the [Scene repository](https://github.com/bdero/flutter_scene/tree/master/examples/assets_src), which uses the MIT license.
+
 ## GeoRocket permission notice
 
 From [new-york-city-model-enhanced](https://github.com/georocket/new-york-city-model-enhanced#terms-of-use)

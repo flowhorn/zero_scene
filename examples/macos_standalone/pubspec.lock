@@ -327,6 +327,13 @@ packages:
       relative: true
     source: path
     version: "0.25.3"
+  scene_character:
+    dependency: "direct main"
+    description:
+      path: "../../packages/scene_character"
+      relative: true
+    source: path
+    version: "0.0.0"
   scene_core:
     dependency: "direct main"
     description:

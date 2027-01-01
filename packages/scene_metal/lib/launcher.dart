@@ -49,7 +49,8 @@ Future<void> launchMetalExample(List<String> arguments) async {
       runTool('cp', ['-R', '$package/assets', folder.path]);
     }
     if (Directory('assets').existsSync()) {
-      runTool('cp', ['-R', 'assets', resources]);
+      // Assets may link to models in the Scene submodule.
+      runTool('cp', ['-RL', 'assets', resources]);
     }
     File(
       '$cache/sky_engine/LICENSE',

@@ -11,6 +11,8 @@ constexpr sampler linearEdge(filter::linear, address::clamp_to_edge);
 constant float woodMaterial = -2.;
 constant float leafMaterial = -3.;
 constant float puppyMaterial = -4.;
+constant float dashMaterial = -5.;
+constant float soilMaterial = -6.;
 constant float tau = 6.28318530718;
 
 vertex Screen fullscreen(uint i [[vertex_id]]) {
@@ -37,6 +39,11 @@ float dapples(float2 p, float t) {
 }
 float3 grassVariation(float2 p);
 float2 meadowGust(float2 p,float t);
+float meadowValue(float2 p);
+#ifdef PARK_DASH
+float parkGround(float2 p);
+float parkRoute(float2 p);
+#endif
 
 fragment float4 backdrop(Screen s [[stage_in]], texture2d<float> skyline [[texture(0)]]) {
   float3 c = skyline.sample(linearEdge,s.uv).rgb;
@@ -74,7 +81,7 @@ Sprig blade(uint v, uint i, constant View& view, StrandField field) {
   float2 axis = direction(a);
   float2 bend = axis*(.18+.45*hue)+meadowGust(p,t)+.16*direction(tau*growth.y);
   float2 across = float2(-axis.y,axis.x);
-#ifdef PARK_PUPPY
+#ifdef PARK_ANIMAL
   // Press the nearest blades away from the paws. Elongate the moving
   // shadow along the spine and offset it away from the afternoon sun.
   float2 offset = p-view.dog.xy;
@@ -86,11 +93,20 @@ Sprig blade(uint v, uint i, constant View& view, StrandField field) {
   bend += weight * (right*contact.x+forward*contact.y)*4.;
   h *= 1.-.56*weight*(1.-view.gait.w);
 #endif
+  float3 base = float3(p.x,0,p.y);
+#ifdef PARK_DASH
+  // The route is worn short. The lawn grows back to full height around it,
+  // so the grass in front doesn't hide the feet.
+  base.y = parkGround(p);
+  float route = parkRoute(p);
+  float worn = 1.-smoothstep(.1,.25,abs(route)+.07*(growth.z-.5));
+  h *= mix(.34,1.,smoothstep(.3,1.9,route))*(1.-.8*worn);
+#endif
   float width = field.radius*(.7+.6*rand01(seed*7+6));
   float2 xz = p + h*fraction*(fraction*bend+field.lean*axis)
                + side*width*(1.-field.taper*pow(fraction,field.taperPower))*across;
   float y = h*fraction*(1.-field.shortening*dot(bend,bend)*fraction*fraction);
-  float4 clip = view.vp*float4(xz.x,y,xz.y,1);
+  float4 clip = view.vp*float4(xz.x,base.y+y,xz.y,1);
   // Translucent yellow-green tips, blue-green shade at the roots. Neighbouring
   // blades vary in pigment and share the same moving pools of sunlight.
   float3 leaf = mix(field.colorA,field.colorB, .52*hue+.28*patch+.2*r);
@@ -103,7 +119,7 @@ Sprig blade(uint v, uint i, constant View& view, StrandField field) {
   color *= .24+.94*pow(fraction,.78);
   color += float3(.16,.109,.032)*light*fraction*fraction;
   color += float3(.026,.06,.044)*(1.-fraction);
-#ifdef PARK_PUPPY
+#ifdef PARK_ANIMAL
   float2 shadeOffset = offset+float2(.116,.043);
   float2 shade = float2(dot(shadeOffset,right),dot(shadeOffset,forward)) / float2(.262,.405);
   float shadow = .45*(1.-smoothstep(.17,1.35,length(shade))) + .29*weight;
@@ -132,6 +148,10 @@ vertex Sprig flowers(uint v [[vertex_id]],uint i [[instance_id]],constant View& 
   bool seedHead = id>5 && group%5==1;
   if (seedHead) h *= 1.32;
   float3 base = float3(root.x,0,root.y);
+#ifdef PARK_DASH
+  base.y = parkGround(root);
+  if (abs(parkRoute(root))<.3) return {float4(2,2,2,1),float3(0),float2(0),-1.};
+#endif
   float3 arc = float3(lean.x,0,lean.y)*h;
   float3 tip = base+float3(0,h,0)+arc;
   float side = (v&1) ? 1. : -1.;
@@ -200,7 +220,11 @@ float3 bark(float2 uv,float3 color) {
   return color+float3(.16,.18,.14)*smoothstep(.68,.82,patch*.68+fine*.32);
 }
 
-fragment float4 shade(Sprig in [[stage_in]]) {
+fragment float4 shade(Sprig in [[stage_in]]
+#ifdef PARK_DASH
+                      ,texture2d<float> baked [[texture(1)]]
+#endif
+                      ) {
   float3 c = in.color;
   float x = in.acrossHeight.x;
   if(in.gloss>=0) {
@@ -214,6 +238,19 @@ fragment float4 shade(Sprig in [[stage_in]]) {
   }
   if(in.gloss == leafMaterial) blur = mix(.5,blur,.61);
   if(in.gloss == puppyMaterial) blur = mix(.5,blur,.48);
+#ifdef PARK_DASH
+  if(in.gloss == dashMaterial) {
+    constexpr sampler linearMip(filter::linear, mip_filter::linear, address::repeat);
+    c *= baked.sample(linearMip,in.acrossHeight).rgb;
+    blur = mix(.5,blur,.48);
+  }
+  if(in.gloss == soilMaterial) {
+    float2 p = in.acrossHeight;
+    float grain = meadowValue(p*61.)*.6+meadowValue(p*190.)*.4;
+    float worn = 1.-smoothstep(.08,.27,abs(parkRoute(p))+.11*(meadowValue(p*9.)-.5));
+    c *= mix(float3(.085,.155,.05),float3(.50,.385,.25),worn)*(.62+.66*grain);
+  }
+#endif
   return float4(c,blur);
 }
 

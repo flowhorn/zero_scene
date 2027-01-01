@@ -11,7 +11,10 @@ part of '../scene_metal.dart';
 ///
 /// Optional preparation runs once per frame before the strips. Its kernel
 /// writes one record per thread to buffer 1. The vertex stage reads those
-/// records at buffer 1 and immutable attachment data at buffer 2.
+/// records at buffer 1. Both stages read immutable data at buffer 2.
+///
+/// The shade function can sample an optional material at texture 1. The
+/// caller keeps it alive for as long as the layer.
 final class MetalStrandLayer {
   MetalStrandLayer(
     this.backend,
@@ -19,6 +22,7 @@ final class MetalStrandLayer {
     this.height, {
     required String source,
     ({String kernel, int count, int stride, ByteData bindings})? preparation,
+    Texture? material,
     required List<({String vertex, int vertices, int count})> batches,
   }) {
     for (final batch in batches) {
@@ -30,6 +34,15 @@ final class MetalStrandLayer {
       );
       RangeError.checkValueInInterval(batch.count, 1, 0xffffffff, 'count');
     }
+    if (material != null &&
+        (material is! _Texture ||
+            !material.isValid ||
+            material.context != backend._context ||
+            !material.enableShaderReadUsage ||
+            material.textureType != .texture2D)) {
+      throw ArgumentError('Expected a readable 2D material texture');
+    }
+    _material = material as _Texture?;
     final device = backend._context.device;
     _library =
         device.makeLibrary(source: source) ??
@@ -95,6 +108,7 @@ final class MetalStrandLayer {
   late final MTLDepthStencilState _depthState;
   late final Texture _depth, _samples;
   late final _Texture _resolved;
+  late final _Texture? _material;
   final _outputs = <(PixelFormat, bool), MTLRenderPipelineState>{};
   ({
     MTLComputePipelineState state,
@@ -184,6 +198,7 @@ final class MetalStrandLayer {
           ..setComputePipelineState(prep.state)
           ..setBytes(ptr.cast(), length: constants.lengthInBytes, index: 0)
           ..setBuffer(prep.vertices.native, offset: 0, index: 1)
+          ..setBuffer(prep.bindings.native, offset: 0, index: 2)
           ..dispatchThreads(
             MTLSizeMake(prep.count, 1, 1),
             threadsPerThreadgroup: MTLSizeMake(
@@ -235,6 +250,9 @@ final class MetalStrandLayer {
         encoder
           ..setVertexBuffer(prep.vertices.native, offset: 0, index: 1)
           ..setVertexBuffer(prep.bindings.native, offset: 0, index: 2);
+      }
+      if (_material case final material?) {
+        encoder.setFragmentTexture(material.native, index: 1);
       }
       for (final (state, vertices, count) in _strips) {
         encoder

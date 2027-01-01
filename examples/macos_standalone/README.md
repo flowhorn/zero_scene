@@ -47,7 +47,8 @@ and skips the Flutter Zero download.
 
 Run `dart run bin/main.dart --park` for a ground-level view across the Hudson.
 Add `--stats` for the live performance overlay. The [park guide](PARK.md)
-covers the windblown meadow, falling leaves and headless captures.
+covers the windblown meadow, falling leaves and headless captures. Add
+`--dash` to watch a rigged character walk and run over uneven ground.
 
 ## Downtown flight
 
