@@ -7,6 +7,10 @@ struct Textures {
   texture2d<float> env [[id(0)]];
   texture2d<float> roofs [[id(1)]];
   texture2d_array<float> facade [[id(2)]];
+  texture2d<float> walls [[id(3)]];
+  texture2d<float> streets [[id(4)]];
+  texture2d<float> segments [[id(5)]];
+  texture2d<float> light [[id(6)]];
 };
 constexpr sampler bilinear(filter::linear,address::clamp_to_edge);
 constexpr sampler panels(filter::linear,mip_filter::linear,s_address::mirrored_repeat,t_address::repeat,max_anisotropy(4));
@@ -22,7 +26,7 @@ float3 film(float3 x){
   return pow(saturate((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14)),float3(.4545));
 }
 float roof(float2 p,constant Textures& t){
-  return 510*t.roofs.sample(bilinear,.5+p/2048,level(0)).r;
+  if(max(abs(p.x),abs(p.y))>1023)return 0;return 510*t.roofs.sample(bilinear,.5+p/2048,level(0)).r;
 }
 // Ray march in the orthographic height field. Fine steps near the surface
 // preserve window reflections of nearby towers.
@@ -30,7 +34,7 @@ float trace(float3 p,float3 r,constant Textures& t){
   float d=1.6;
   for(int j=0;j<33;j++){
     float3 q=p+d*r;
-    if(q.y>550)break;
+    if(q.y>550||q.y<0)break;
     if(roof(q.xz,t)>q.y+.8)return d;
     d=1.146*d+1.35;
   }
@@ -39,6 +43,50 @@ float trace(float3 p,float3 r,constant Textures& t){
 float3 aerial(float3 color,float d,float3 ray){
   float forward=pow(saturate(dot(ray,sun)),6.0);
   return mix(color,float3(.36,.46,.59)+float3(1,.77,.45)*forward,1-exp(-d*(.00018+.00000023*d)));
+}
+// Resolve stripes in the street's local coordinate frame so that even a
+// close pass or a reflection isn't limited to the ground atlas resolution.
+float3 streetColor(float2 p,float width,constant Textures& t){
+  if(max(abs(p.x),abs(p.y))>=1024)return float3(.17,.18,.19);
+  float4 tile=t.streets.read(uint2((p+1024)*2));
+  float ao=t.streets.sample(bilinear,.5+p/2048,level(0)).a;
+  if(tile.r>0)return pow(tile.rgb,float3(2.2))*ao;
+  uint slot=uint(round(tile.g*255))*256+uint(round(tile.b*255));
+  uint2 address=uint2((slot%64)*2,slot/64);
+  float4 basis=t.segments.read(address);
+  float4 road=t.segments.read(address+uint2(1,0));
+  float2 offset=p-basis.xy;
+  float along=dot(offset,basis.zw)+road.x;
+  float edge=min(along,road.y-along);
+  float side=abs(dot(offset,float2(-basis.w,basis.z)));
+  float curb=road.z-side;
+  float aa=clamp(width,.018,.5);
+  if(curb<0){
+    float joint=step(.966,fract(along*.535));
+    float3 cement=float3(.28,.276,.264)*(.86+.19*noise(floor(float2(along,-curb)*.535))-.15*joint);
+    if(curb>-.24)cement*=1.43;
+    return cement*ao;
+  }
+  float lanes=abs(road.w);
+  float w=road.z*2/lanes;
+  float3 blacktop=float3(.058,.061,.067);
+  float track=abs(fract(side/3.18)-.5);
+  blacktop*=.76+.31*smoothstep(.03,.24,track);
+  float paint=0;
+  if(road.y>29 && edge>6.9 && edge<10.1){
+    paint=1-smoothstep(.23-aa*.43,.23+aa*.43,abs(fract(side*.92)-.5));
+  }else if(edge>10.9&&edge<11.26){
+    paint=1;
+  }else if(edge>12){
+    float stripe=abs(fract(side/w+lanes*.5+.5)-.5)*w;
+    if(lanes>1 && curb>1 && fract(along/7.8)<.4)paint=1-smoothstep(.09-aa,.09+aa,stripe);
+    if(road.z>5.7)paint=max(paint,1-smoothstep(.09-aa,.09+aa,abs(curb-2.22)));
+    if(road.w<0 && side<.46){
+      paint=0;
+      blacktop=mix(blacktop,float3(.68,.42,.045),1-smoothstep(.089-aa,.089+aa,abs(side-.154)));
+    }
+  }
+  return mix(blacktop,float3(.614,.61,.565),paint)*ao;
 }
 fragment float4 mirrorFragment(Background in [[stage_in]],constant Frame& frame [[buffer(1)]],
     constant Textures& t [[buffer(2)]]){
@@ -61,24 +109,131 @@ fragment float4 backgroundFragment(Background in [[stage_in]],constant Frame& fr
     float3 col=mix(float3(.06,.17,.22),reflected,.36+.5*pow(1+r.y,5.0))+.16*(a+b-1);
     return float4(mix(col,sky,smoothstep(520.0,2600.0,dist)),1);
   }
-  float2 grid=float2(p.x*.975+p.y*.221,p.y*.975-p.x*.221);
-  float2 curb=abs(fract(grid/float2(94,159))-.5)*float2(94,159);
-  float lane=min(curb.x,curb.y);
-  float3 asphalt=mix(float3(.047,.054,.062),float3(.136,.134,.127),smoothstep(6.7,7.2,lane));
-  float2 zone=floor(grid/float2(94,159));
-  float2 paving=abs(fract(grid/3.5)-.5);
-  if(lane>7)asphalt*=.8+.2*smoothstep(0.0,.026,min(paving.x,paving.y));
-  if(hash(zone)>.74&&lane>12){
-    float tree=fbm(p*.29);
-    asphalt=mix(float3(.017,.039,.012),float3(.14,.20,.061),smoothstep(.24,.81,tree));
-  }
-  asphalt*=.63+.58*noise(p*.7);
-  float along=curb.x<curb.y?grid.y:grid.x;
-  asphalt+=.34*step(lane,.14)*step(.42,fract(along*.19));
-  float shadow=trace(float3(p.x,.4,p.y),sun,t);
-  asphalt*=shadow>1100?float3(1.34,1.13,.91):float3(.21,.26,.34);
+  float3 asphalt=streetColor(p,dist*.00042,t);
+  float2 slab=abs(fract(p*.435)-.5);
+  float seams=smoothstep(.462,.49,max(slab.x,slab.y));
+  asphalt*=.72+.35*noise(p*1.6)+.14*noise(p*.23)-.16*seams*step(.22,asphalt.r);
+  float light=t.light.sample(bilinear,.5+p/2048,level(0)).r;
+  asphalt*=mix(float3(.21,.26,.33),float3(1.34,1.13,.91),light);
   float boundary=smoothstep(970.0,1480.0,max(abs(p.x),abs(p.y)));
   return float4(mix(film(aerial(asphalt,dist,r)),sky,boundary),1);
+}
+
+struct Finish {
+  float3 color;
+  float glass;
+  float2 panel;
+  float2 local;
+  float2 size;
+};
+
+// Align the floor courses on adjoining faces. Choose window photographs
+// by bay and floor, with explicit gradients across the atlas boundaries.
+Finish facade(float3 p,float3 n,uint family,float id,float footprint,constant Textures& t){
+  float2 side=normalize(float2(n.z,-n.x)+.000001);
+  float2 metres=float2(dot(p.xz,side),-p.y);
+  float style=hash(float2(id,3)), hue=hash(float2(id,27));
+  bool office=family==0u||family==4u;
+  float2 size=office?float2(1.28+.58*style,3.54+.7*hue):float2(3.42+style,3.17+.54*hue);
+  float2 coord=metres/size+float2(fract(id*.37),.05);
+  float2 panel=floor(coord),local=fract(coord);
+  float2 seed=panel+float2(id,id*13);
+  float variant=hash(seed);
+  float2 window=abs(local-.5);
+  float2 aa=clamp(footprint/size,.002,.25);
+  float3 base;
+  float glass;
+  if(office){
+    float2 uv=metres/float2(9.3,17.1)+fract(id*.37);
+    if(family==4u)uv=fract(uv*.57)*float2(.45,.63)+float2(.03,.07);
+    float3 src=t.facade.sample(panels,uv,family,level(log2(1+footprint*44))).rgb;
+    float3 tint=mix(float3(.14,.235,.29),float3(.33,.355,.36),style);
+    if(hue>.78)tint=float3(.22,.195,.162);
+    base=tint*(.22+.58*src.b+.21*variant);
+    float band=mix(.051,.205,style);
+    float transom=smoothstep(band-aa.y,band+aa.y,local.y);
+    float rail=1-smoothstep(.008-aa.y,.008+aa.y,abs(local.y-band));
+    float seam=smoothstep(.485-aa.x,.485+aa.x,window.x);
+    float joint=smoothstep(.49-aa.y,.49+aa.y,window.y);
+    float fin=0;
+    if(family==4u){
+      float interval=style>.4?2:3;
+      float bay=abs(fract(coord.x/interval)-.5)*interval;
+      fin=smoothstep(interval*.5-.092-aa.x,interval*.5-.092+aa.x,bay);
+      base*=.69+.45*src.r;
+    }
+    float metal=max(max(fin,seam),max(rail,joint));
+    float3 trim=mix(float3(.08,.091,.11),float3(.62,.605,.55),hue);
+    base=mix(base,trim*mix(.55,1.0,fin),metal);
+    glass=(.35+.65*transom)*(1-.96*metal);
+  }else{
+    // One of 25 paired window crops, kept upright at all viewing angles.
+    bool arches=family==3u && (p.y<12 || fmod(abs(panel.y),16.)==1);
+    uint layer=arches?3u:(family==2u?2u:1u);
+    float2 cells=layer==1u?float2(5,5):layer==2u?float2(3,4):float2(1);
+    float2 pick=floor(float2(variant,hash(seed+91))*cells);
+    float2 uv=(pick+local)/cells;
+    if(layer==1u)uv=float2(.008,.002)+uv*float2(.996,.994);
+    float3 src=t.facade.sample(panels,uv,layer,level(log2(1+footprint*512/(cells.x*size.x)))).rgb;
+    float luma=dot(src,float3(.3,.55,.15));
+    float3 stone=mix(float3(.65,.572,.463),float3(.926,.91,.86),hue);
+    if(layer==1u){
+      float2 aperture=abs(float2(window.x-.192,local.y-.44));
+      glass=1-smoothstep(-aa.x,aa.x,max(aperture.x-.126,aperture.y-.292));
+      float3 body=mix(src,luma*stone*1.28,smoothstep(.17,.61,style));
+      base=mix(body,src*float3(.59,.71,.83),glass);
+    }else{
+      base=src;
+      glass=saturate((src.b-src.r)*4.5+.13);
+    }
+    float pier=smoothstep(.448-aa.x,.448+aa.x,window.x);
+    float ledge=1-smoothstep(.042-aa.y,.042+aa.y,local.y);
+    float trim=max(ledge,pier*(.35+.62*style));
+    float cornice=step(.97,fract((panel.y+.95)/8))*step(.82,local.y);
+    base=mix(base,stone*(.33+.36*hue),max(cornice,trim));
+    glass*=1-trim;
+    base*=.83+.18*variant+.08*noise(metres*.52);
+  }
+  return {pow(base,float3(2.2)),glass,panel,local,size};
+}
+
+// Refine the coarse ray/height hit, then intersect the stored wall plane.
+// A second material lookup supplies the actual building's window pattern.
+float3 bounce(float3 o,float3 r,float3 env,float distance,constant Textures& t){
+  float hi=trace(o,r,t);
+  if(hi>1100){
+    if(r.y>=-.025)return env;
+    float dist=-o.y/r.y;
+    float2 ground=o.xz+dist*r.xz;
+    return mix(streetColor(ground,dist*.0008,t)*.39,env,smoothstep(240.,1300.,dist));
+  }
+  float lo=max(.1,(hi-1.35)/1.146);
+  for(int k=0;k<6;k++){
+    float mid=.5*(lo+hi);
+    float3 q=o+mid*r;
+    if(roof(q.xz,t)>q.y+.8)hi=mid;else lo=mid;
+  }
+  float3 q=o+r*hi;
+  float2 pixel=floor(q.xz)+.5;
+  float4 wall=round(t.walls.read(uint2(pixel+1024))*255);
+  float angle=wall.b*(2*pi/255)-pi;
+  float3 n=float3(cos(angle),0,sin(angle));
+  float slope=dot(n,r);
+  if(wall.a>0 && abs(slope)>.045){
+    float delta=(dot(pixel-q.xz,n.xz)-(wall.a-128)/32)/slope;
+    q+=r*clamp(delta,-1.7,1.7);
+  }
+  if(slope>0)n=-n;
+  float3 secondary;
+  if(wall.a==0){
+    secondary=float3(.16,.18,.19);
+  }else{
+    Finish f=facade(q,n,uint(wall.r),wall.g,.088+(distance+hi)*.0019,t);
+    float lambert=saturate(dot(n,sun))*smoothstep(8.0,130.0,q.y);
+    secondary=f.color*(float3(.34,.44,.55)+lambert*float3(1.15,.93,.72));
+    secondary+=f.glass*float3(.075,.118,.165)*(.37+.69*smoothstep(0.,148.,q.y));
+  }
+  return mix(secondary,env,smoothstep(63.,850.,hi));
 }
 
 fragment float4 meshFragment(Surface in [[stage_in]],constant Frame& frame [[buffer(1)]],
@@ -89,47 +244,77 @@ fragment float4 meshFragment(Surface in [[stage_in]],constant Frame& frame [[buf
   float3 n=normalize(in.normal);
   if(dot(n,v)<0)n=-n;
   float d=length(eye-p);
-  uint family=in.id&255u;
+  uint family=in.id&15u;
   float id=float(in.id>>8);
   float3 o=p+n*1.85;
-  float shadow=trace(o,sun,t);
-  float visibility=shadow>1100?1:.035;
+  float visibility=family>5u?t.light.sample(bilinear,.5+p.xz/2048,level(0)).r:(trace(o,sun,t)>1100?1:.035);
   float ndv=max(.001,dot(n,v)),ndl=saturate(dot(n,sun));
   float3 skyLight=float3(.25,.34,.47)*(.41+.59*smoothstep(0.0,198.0,p.y));
   float3 direct=float3(4.15,3.31,2.38)*visibility*ndl;
-  if(family>=5u){
+  if(family>5u){
+    const float3 paint[8]={float3(.68,.66,.61),float3(.024,.031,.042),float3(.29,.31,.33),
+      float3(.94,.43,.018),float3(.02,.052,.098),float3(.34,.041,.018),float3(.041,.043,.05),float3(.8,.78,.74)};
+    float3 color=paint[uint(id)&7];
+    if(family==7u)color=float3(.043,.079,.11);
+    if(family==8u){
+      float2 branch=float2(p.x+p.y*.63,p.z+p.y*.37);
+      float leaves=fbm(branch*3.4+id);
+      float fleck=noise(branch*15.1+p.y);
+      float coverage=.54*leaves+.46*fleck;
+      bool spray=id>=128;
+      if(spray){
+        float2 local=in.uv*2-1;
+        float density=coverage+.26*noise(local*5+id)-.47*dot(local,local);
+        if(density<.286)discard_fragment();
+      }
+      float season=hash(float2(0,fmod(id,128.)));
+      float3 leaf=mix(float3(.077,.158,.028),float3(.231,.293,.059),season);
+      color=leaf*(.23+1.37*smoothstep(.22,.81,coverage))*(spray?1.:.53);
+      skyLight*=(1.34+.63*n.y)*(.63+.52*fleck);
+      direct*=.42;
+      direct+=float3(.49,.67,.11)*saturate(-dot(sun,v))*visibility;
+    }
+    if(family==9u)color=float3(.104,.062,.032);
+    if(family==10u)color=float3(.036,.039,.037);
+    if(family==10u&&id==250)return float4(film(aerial(float3(.003,.004,.006),d,-v)),1);
+    if(family==11u)color=float3(.94,.43,.018);
+    if(family==12u)color=float3(.021,.18,.106);
+    if(family==13u)color=float3(.77,.014,.006);
+    if(family==14u)color=float3(.76,.815,.9);
+    if(family==15u)color=float3(.265,.269,.27);
+    float3 lit=color*(skyLight+direct/pi);
+    if(family==13u)lit+=float3(.26,.003,.001);
+    if(family==14u)lit+=float3(.21,.21,.17);
+    if(family<8u||family==15u){
+      float3 r=reflect(-v,n);
+      float3 env=radiance(r,t);
+      if(family==7u)env=bounce(o,r,env,d,t);
+      lit+=env*((family==7u?.24:.036)+.32*pow(1-ndv,4.));
+      lit+=float3(1,.86,.61)*pow(saturate(dot(r,sun)),98.)*visibility;
+      lit*=.48+.52*smoothstep(.1,.83,p.y);
+    }
+    return float4(film(aerial(lit,d,-v)),1);
+  }
+  if(family==5u){
     float2 slab=fract(p.xz/4.5);
     float finish=.175+.075*noise(p.xz*1.4)+.04*step(.06,min(slab.x,slab.y));
     finish*=.77+.23*noise(floor(p.xz*float2(.31,.14)));
     return float4(film(aerial(finish*(skyLight+direct/pi),d,-v)),1);
   }
-  // Reserve ornate arches for podiums and cornice courses.
-  if(family==3u && p.y>19 && fract(p.y/38)>.125)family=1u;
-  const float2 scale[5]={float2(9.3,17.1),float2(17,17.5),float2(13.6,15.6),float2(3.55,4.75),float2(14,28)};
-  float2 side=normalize(float2(n.z,-n.x)+.000001);
-  float2 metres=float2(dot(p.xz,side),-p.y);
-  float2 uv=metres/scale[family]+fract(id*.37);
-  float3 photo=t.facade.sample(panels,uv,family).rgb;
-  if(family==0u)photo=photo.b*float3(.37,.54,.66);
-  if(family==1u)photo=mix(photo,float3(dot(photo,float3(.3,.55,.15))),.15+.68*hash(float2(id,3)));
-  float3 base=pow(photo,float3(2.2));
-  float weather=noise(float2(metres.x*.54,metres.y*.047));
-  base*=.79+.31*weather;
-  float pane=saturate((photo.b-photo.r)*5.5+.14);
-  if(family==0u)pane=.92;
-  if(family==4u)pane=max(.44,pane);
-  if(family==3u)pane*=.42;
-  if(family==1u || family==3u){
-    float floorBand=fract(uv.y);
-    float cornice=1-smoothstep(.01,.025,floorBand);
-    float pillar=1-smoothstep(.022,.035,abs(fract(uv.x*.5+.5)-.5));
-    float trim=max(cornice,pillar);
-    base=mix(base,float3(.21,.177,.14)*(.65+.54*weather),trim);
-    base*=1-.32*step(.025,floorBand)*step(floorBand,.042);
-    pane*=1-trim;
-  }
+  float footprint=clamp(length(fwidth(p))*.54,.003,1.6);
+  Finish f=facade(p,n,family,id,footprint,t);
+  float pane=f.glass;
+  float blind=hash(f.panel+id);
+  float2 tangent=float2(n.z,-n.x);
+  float2 opening=f.local-.5;
+  // View-dependent room recess, shades and partitions behind each pane.
+  float2 inside=opening-float2(dot(v.xz,tangent),-v.y)*(.63/(ndv+.09))/f.size;
+  float frameShade=smoothstep(.43,.51,max(abs(inside.x),abs(inside.y)));
+  float shade=(1-smoothstep(blind-.014,blind+.014,f.local.y))*step(.68,hash(f.panel+id+3));
+  float3 base=f.color*(.87+.28*noise(float2(dot(p.xz,tangent)*.54,p.y*.047)));
+  base+=pane*(float3(.14,.133,.119)*shade+float3(.018,.021,.027)*frameShade);
   float rough=mix(.76,.19,pane);
-  float3 f0=mix(float3(.04),float3(.153,.162,.17),pane);
+  float3 f0=mix(float3(.04),float3(.206,.22,.231),pane);
   float3 h=normalize(v+sun);
   float nh=saturate(dot(n,h)),vh=saturate(dot(v,h));
   float a2=pow(rough,4.);
@@ -139,32 +324,17 @@ fragment float4 meshFragment(Surface in [[stage_in]],constant Frame& frame [[buf
   float G=ndv/(ndv*(1-k)+k)*ndl/(ndl*(1-k)+k);
   float3 F=f0+(1-f0)*pow(1-vh,5.);
   float3 spec=D*G*F/max(.001,4*ndv*ndl);
-  float3 diffuse=base*(1-.79*pane)*(.78+.36*hash(float2(id,14)));
+  float3 diffuse=base*(1-.38*pane)*(.78+.36*hash(float2(id,14)));
   float3 c=(diffuse*(1-F)/pi+spec)*direct+diffuse*skyLight;
-  float3 r=reflect(-v,n);
-  r.y+=.004*sin(p.y*1.65)*pane;
-  float hit=trace(o,r,t);
+  float2 warp=(float2(blind,hash(f.panel-id))-.5)*.004+opening*.006;
+  float3 glassNormal=normalize(n+float3(tangent.x*warp.x,warp.y,tangent.y*warp.x)*pane);
+  float3 r=reflect(-v,glassNormal);
   float3 environment=radiance(r,t);
-  if(hit<1100){
-    float3 q=p+r*hit;
-    float floors=step(.24,fract(q.y/3.82));
-    float pattern=noise(floor(float2((q.x+q.z)/2.3,q.y/3.82)));
-    float3 neighbor=float3(.075,.104,.15)*(.6+pattern+floors*.51)*(.5+smoothstep(0.0,175.0,q.y));
-    environment=mix(neighbor,environment,smoothstep(120.0,1200.0,hit));
-  }
+  if(in.mirror>0 && pane>.06)environment=bounce(o,r,environment,d,t);
   float3 fresnel=f0+(1-f0)*pow(1-ndv,5.);
-  float2 window=floor(float2(dot(p.xz,side)/1.52,p.y/3.8));
-  float blinds=hash(window+id);
-  float3 tint=mix(float3(.84,.92,.97),photo,.32);
-  if(family==0u || family==4u){
-    float2 cell=abs(fract(metres/float2(1.55,3.8))-.5);
-    float2 edge=smoothstep(float2(.467,.425),float2(.496,.482),cell);
-    float frame=max(edge.x,edge.y)*(1-smoothstep(105.0,360.0,d));
-    tint*=1-.72*frame;
-    c+=frame*float3(.025,.027,.028)*(.55+visibility*ndl);
-  }
-  c+=environment*tint*fresnel*(.32+pane*1.17)*(.84+.27*blinds);
-  c+=float3(.036,.022,.011)*step(.991,blinds)*pane;
+  float3 tint=mix(float3(.68,.845,.94),float3(.925,.93,.91),hash(float2(6,id)));
+  c+=environment*tint*fresnel*(.25+pane*1.04)*(.85+.26*blind);
+  c+=float3(.12,.078,.035)*step(.979,blind)*pane*(1-frameShade);
   return float4(film(aerial(c,d,-v)),1);
 }
 ''';

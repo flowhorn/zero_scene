@@ -52,6 +52,9 @@ final class MetalMeshletRenderer {
     this.direct = false,
     this.planarReflection = false,
     MetalMeshletPages? pages,
+    // Optional Metal function float3 pagePosition(float3, uint, float).
+    // Cluster bounds must enclose all positions over the full animation.
+    String? pageVertexSource,
     List<Texture> materialTextures = const [],
     this.framesInFlight = 3,
     String? materialSource,
@@ -60,6 +63,9 @@ final class MetalMeshletRenderer {
        clusterCount = scene.geometry.clusters.length,
        indexCount = scene.geometry.indices.length {
     RangeError.checkValueInInterval(framesInFlight, 1, 3, 'framesInFlight');
+    if (pageVertexSource != null && pages == null) {
+      throw ArgumentError('Page vertex animation requires paged geometry');
+    }
     if (pages != null && (direct || !identical(pages.scene, scene))) {
       throw ArgumentError(
         'Streamed geometry needs the matching indirect scene',
@@ -92,7 +98,9 @@ final class MetalMeshletRenderer {
     _library =
         _device.makeLibrary(
           source:
-              '${pages == null ? "" : "#define PAGED_GEOMETRY 1\n"}$_meshletSource\n${materialSource ?? _defaultMeshletMaterial}',
+              '${pages == null ? "" : "#define PAGED_GEOMETRY 1\n"}'
+              '${pageVertexSource == null ? "" : "#define ANIMATE_PAGES 1\n"}'
+              '$_meshletSource\n${pageVertexSource ?? ""}\n${materialSource ?? _defaultMeshletMaterial}',
         ) ??
         (throw StateError('Cannot compile meshlet shaders'));
     final transform = _function('animateScene');

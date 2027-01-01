@@ -106,7 +106,11 @@ struct Surface {
   float3 local;
   float4 tint [[flat]];
   uint id [[flat]];
+#ifdef PAGED_GEOMETRY
+  float3 normal;
+#else
   float3 normal [[flat]];
+#endif
   float2 uv;
   float mirror [[flat]];
 };
@@ -116,6 +120,9 @@ struct Shape {float3 p;float3 normal;float2 uv;};
 Shape shapeVertex(float3 p,Transform t,float4 attributes,uint vertexId);
 #ifdef PAGED_GEOMETRY
 struct CityVertex {packed_short3 position; ushort tag; packed_char4 normal;};
+#ifdef ANIMATE_PAGES
+float3 pagePosition(float3 p,uint tag,float seconds);
+#endif
 #define PAGE_PARAM device const CityVertex *vertices [[buffer(4)]],
 #define PAGE_INPUT device const CityVertex *vertices,
 #define PAGE_ARG vertices,
@@ -131,8 +138,12 @@ Surface projectVertex(constant SceneTable& scene, constant Frame& frame, device 
 #ifdef PAGED_GEOMETRY
   CityVertex v=vertices[uint(t.rotationHeightMaterial.w)+vertexId];
   float3 world=float3(v.position)*.05;
+#ifdef ANIMATE_PAGES
+  world=pagePosition(world,uint(v.tag),frame.eyeTime.w);
+#endif
   float3 normal=float3(v.normal.xyz)/127.0;
-  return {frame.vp*float4(world,1),world,world,float4(1),uint(v.tag),normal,float2(0),1.0};
+  uint uv=uchar(v.normal.w);
+  return {frame.vp*float4(world,1),world,world,float4(1),uint(v.tag),normal,float2(uv&15u,uv>>4)/15.0,1.0};
 #else
   float3 p=float3(scene.positions[vertexId]);
   Shape shape=shapeVertex(p,t,scene.attributes[i],vertexId);

@@ -9,6 +9,7 @@ import 'package:zero_scene_gpu/gpu_backend.dart' as gpu;
 
 import 'downtown_material.dart';
 import 'meshlet_city.dart' show decodeSky;
+import 'traffic.dart';
 
 const flightSeconds = 24;
 const downtownWidth = 1600, downtownHeight = 900;
@@ -24,14 +25,14 @@ final _route = [
   Vector3(520, 122, -545),
   Vector3(476, 128, -498),
   Vector3(446, 122, -444),
-  Vector3(379, 98, -442),
-  Vector3(358, 75, -365),
-  Vector3(340, 76, -290),
-  Vector3(304, 85, -236),
-  Vector3(219, 96, -254),
-  Vector3(125, 113, -259),
-  Vector3(82, 138, -204),
-  Vector3(75, 166, -125),
+  Vector3(379, 89, -442),
+  Vector3(358, 47, -365),
+  Vector3(340, 28, -290),
+  Vector3(304, 32, -236),
+  Vector3(219, 55, -254),
+  Vector3(125, 78, -259),
+  Vector3(82, 116, -204),
+  Vector3(75, 162, -125),
   Vector3(59, 195, -44),
   Vector3(49, 222, 42),
   Vector3(-3, 252, 100),
@@ -61,7 +62,7 @@ MeshletCamera downtownCamera(double seconds) {
   look.z += (-27 - look.z) * blend;
   final tangent = (_position(t + .1) - eye).normalized();
   final turn = tangent.cross(look.normalized()).y;
-  look.y = look.y * .34 - 6 + blend * 6;
+  look.y = look.y * .45 - 9 + blend * 6;
   final up =
       Vector3(0, 1, 0) + Vector3(-tangent.z, 0, tangent.x) * (turn * .15);
   final vp = makePerspectiveMatrix(
@@ -79,7 +80,14 @@ class Downtown {
   final List<gpu.Texture> textures;
   final MetalMeshletRenderer renderer;
 
-  static Future<Downtown> load(MetalBackend backend) async {
+  static Future<Downtown> load(
+    MetalBackend backend, {
+    int width = downtownWidth,
+    int height = downtownHeight,
+  }) async {
+    if (width * 9 != height * 16) {
+      throw ArgumentError('The flight camera requires a 16:9 target');
+    }
     final assets = backend.assets;
     Future<Uint8List> inflate(String name) async => Uint8List.fromList(
       gzip.decode(Uint8List.sublistView(await assets.load('assets/$name.gz'))),
@@ -144,13 +152,40 @@ class Downtown {
         offset = end;
       }
     }
-    final textures = [sky, roofs, facades];
+    final walls = ctx.createTexture(
+      .devicePrivate,
+      2048,
+      2048,
+      enableRenderTargetUsage: false,
+    )..overwrite(ByteData.sublistView(await inflate('downtown/surfaces.bin')));
+    final ground = ctx.createTexture(
+      .devicePrivate,
+      4096,
+      4096,
+      enableRenderTargetUsage: false,
+    )..overwrite(ByteData.sublistView(await inflate('downtown/ground.bin')));
+    final segments = ctx.createTexture(
+      .devicePrivate,
+      128,
+      128,
+      format: .r32g32b32a32Float,
+      enableRenderTargetUsage: false,
+    )..overwrite(ByteData.sublistView(await inflate('downtown/segments.bin')));
+    final light = ctx.createTexture(
+      .devicePrivate,
+      2048,
+      2048,
+      format: .r8UNormInt,
+      enableRenderTargetUsage: false,
+    )..overwrite(ByteData.sublistView(await inflate('downtown/light.bin')));
+    final textures = [sky, roofs, facades, walls, ground, segments, light];
     final renderer = MetalMeshletRenderer(
       backend,
       pages.scene,
-      width: downtownWidth,
-      height: downtownHeight,
+      width: width,
+      height: height,
       pages: pages,
+      pageVertexSource: trafficSource,
       planarReflection: true,
       materialSource: downtownMaterial,
       materialTextures: textures,

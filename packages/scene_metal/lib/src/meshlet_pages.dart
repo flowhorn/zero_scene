@@ -2,7 +2,7 @@ part of '../scene_metal.dart';
 
 /// Two spatial LODs. A page is a list of padded triangle clusters. Vertices
 /// use signed xyz in 5 cm units, a uint16 surface tag and a signed byte normal
-/// followed by one padding byte. The base LOD stays resident.
+/// followed by packed UNORM4 UVs (U in the low nibble). The base LOD stays resident.
 /// Each bounds row holds a cluster center and radius, the tile center in
 /// XZ, a signed one-based page number (negative for base) and vertex offset.
 final class MetalMeshletPages {

@@ -53,13 +53,18 @@ Run from this directory after bootstrap and `dart pub get`. The assets are bundl
 dart run bin/main.dart --downtown
 dart run bin/main.dart --downtown --headless --time=8
 dart run tool/record_downtown.dart flight.mp4
+dart run tool/record_downtown.dart --4k flight-4k.mp4
 ```
 
-The [24-second camera path](bin/downtown.dart) descends between towers before climbing past One World Trade Center. The window loops and accepts a starting time in seconds. Headless rendering writes `.dart_tool/downtown.png`. Recording requires FFmpeg with libx264 and a new output path. It reads back 1,440 frames at a fixed simulation step for 1600 × 900, 60 fps playback. Use the benchmark tools below for timing.
+The [24-second camera path](bin/downtown.dart) drops to about 27 metres over Liberty Street before climbing past One World Trade Center. The window loops and accepts a starting time in seconds. Try `--time=12` to see the moving traffic. Headless rendering writes `.dart_tool/downtown.png`.
+
+The recorder requires FFmpeg and a new output path. By default it renders at 1600 × 900 and encodes with libx264. With `--4k` it renders both views at 3840 × 2160 and uses the macOS VideoToolbox H.264 encoder. Both modes read back 1,440 frames at a fixed simulation step for 60 fps playback. Use the benchmark tools below for timing.
 
 The converter triangulates 2,056 surveyed buildings and adds nine approximate newer towers. It packs 32-triangle clusters into 89 tiles, each 200 m across. One coarse representation stays resident. A Metal compute pass selects detail within 705 m of each tile center and writes distance feedback for tiles within 876 m. Dart uses the completed frame's feedback to load and decompress up to 48 nearby detail tiles. Each submission pins its page table's slots until GPU completion. Missing tiles keep their coarse representation. Frustum compaction and indexed indirect drawing cover the main and mirrored views.
 
-The [material](bin/downtown_material.dart) combines five mipmapped facade photographs, a GGX specular lobe, a photographed sky and a planar water reflection. Shadows and nearby glass reflections use a one-metre roof grid. They approximate the building envelopes and can miss narrow features. Facades repeat, streets are procedural, and the 2014 survey predates some construction. See the [data sources, licenses and rebuild instructions](assets/SOURCES.md). Include those credits when sharing footage.
+The [material](bin/downtown_material.dart) samples five facade photographs by bay and floor. It varies trim, glazing, blind positions and the apparent depth of each window. Reflected rays march through a one-metre roof field and refine nearby hits against a cached wall plane before sampling the neighboring facade. This approximation can miss narrow features, overhangs and street objects. The river uses a separate planar pass.
+
+The [street builder](tool/city_detail.dart) converts NYC centerlines into a lookup table so the shader can draw lane markings and crossings in metres. The same geometry pages contain cars, streetlights, trees and leaf clusters. Ten vehicles follow four scripted paths with conservative bounds spanning their movement. The detailed models concentrate along the flight. The 2014 building survey, later street data and illustrative props do not recreate a particular date. See the [data sources, licenses and rebuild instructions](assets/SOURCES.md). Include those credits when sharing footage.
 
 ## Lower Manhattan
 

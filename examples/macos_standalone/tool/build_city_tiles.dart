@@ -6,6 +6,9 @@ import 'dart:typed_data';
 
 import 'package:scene3d/src/canvas/earcut.dart';
 import 'package:vector_math/vector_math.dart' show Vector3;
+import '../bin/traffic.dart';
+
+part 'city_detail.dart';
 
 const tile = 200, batch = 32, stride = 12;
 final root = Directory('assets/downtown');
@@ -30,8 +33,9 @@ class Soup {
   final bounds = <double>[];
   final buf = ByteData(batch * 3 * stride);
   var count = 0;
+  int route = 0;
   final lo = Vector3.zero(), hi = Vector3.zero();
-  void vertex(Vector3 p, Vector3 n, int tag) {
+  void vertex(Vector3 p, Vector3 n, int tag, {int uv = 0}) {
     if (count == 0) {
       lo.setFrom(p);
       hi.setFrom(p);
@@ -43,7 +47,8 @@ class Soup {
       buf.setInt16(k + 2 * i, (p[i] * 20).round(), Endian.little);
       buf.setInt8(k + 8 + i, (n[i] * 127).round());
     }
-    buf.setUint16(k + 6, tag, Endian.little);
+    buf.setUint16(k + 6, tag | (route << 4), Endian.little);
+    buf.setUint8(k + 11, uv);
     if (++count == batch * 3) flush();
   }
 
@@ -56,6 +61,13 @@ class Soup {
       out.setRange(i * stride, (i + 1) * stride, out);
     }
     bytes.add(out);
+    if (route > 0) {
+      final motion = trafficMotion[route - 1];
+      lo.x += math.min(0.0, motion.$1);
+      hi.x += math.max(0.0, motion.$1);
+      lo.z += math.min(0.0, motion.$2);
+      hi.z += math.max(0.0, motion.$2);
+    }
     final c = (hi + lo) * .5;
     bounds.addAll([c.x, c.y, c.z, (hi - lo).length * .5 + .06]);
     count = 0;
@@ -79,7 +91,8 @@ class Soup {
     final ix = triangulatePolygonWithHoles(flat, face.holes);
     for (var i = 0; i < ix.length; i += 3) {
       final a = pts[ix[i]], b = pts[ix[i + 1]], c = pts[ix[i + 2]];
-      if (map && face.roof) stamp(a, b, c);
+      if (map && face.roof) stamp(a, b, c, tag);
+      if (map && !face.roof && normal.y.abs() < .3) rememberWall(a, b, c, tag);
       final material = face.roof && normal.y.abs() > .72
           ? (tag & 0xff00) | 5
           : tag;
@@ -90,7 +103,7 @@ class Soup {
   }
 }
 
-void stamp(Vector3 a, Vector3 b, Vector3 c) {
+void stamp(Vector3 a, Vector3 b, Vector3 c, int tag) {
   final dx = b.x - a.x, dz = b.z - a.z, ex = c.x - a.x, ez = c.z - a.z;
   final det = dx * ez - ex * dz;
   if (det.abs() < .0001) return;
@@ -104,10 +117,15 @@ void stamp(Vector3 a, Vector3 b, Vector3 c) {
       final v = (dx * (z + .5 - a.z) - dz * (x + .5 - a.x)) / det;
       if (u < 0 || v < 0 || u + v > 1) continue;
       final at = (z + 1024) * 2048 + x + 1024;
-      heights[at] = math.max(
-        heights[at],
-        ((a.y + u * (b.y - a.y) + v * (c.y - a.y)) / 2).ceil().clamp(0, 255),
+      final h = ((a.y + u * (b.y - a.y) + v * (c.y - a.y)) / 2).ceil().clamp(
+        0,
+        255,
       );
+      if (h >= heights[at]) {
+        heights[at] = h;
+        surfaces[at * 4] = tag & 255;
+        surfaces[at * 4 + 1] = tag >> 8;
+      }
     }
   }
 }
@@ -309,6 +327,7 @@ Future<void> main(List<String> args) async {
     }
   }
   root.createSync(recursive: true);
+  buildDetail();
   final manifest = <List<int>>[], bounds = <double>[];
   final base = BytesBuilder(copy: false);
   var maxPage = 0;

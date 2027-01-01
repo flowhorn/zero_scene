@@ -5,9 +5,15 @@ import '../bin/downtown.dart';
 
 // Offline capture of the same renderer, with a fixed clock for playback.
 Future<void> main(List<String> args) async {
-  if (args.isEmpty) {
-    throw ArgumentError('Expected output.mp4 [frames] [seconds per frame]');
+  final uhd = args.contains('--4k');
+  args = args.where((arg) => arg != '--4k').toList();
+  if (args.isEmpty || args.length > 3) {
+    throw ArgumentError(
+      'Expected [--4k] output.mp4 [frames] [seconds per frame]',
+    );
   }
+  final width = uhd ? 3840 : downtownWidth,
+      height = uhd ? 2160 : downtownHeight;
   final count = args.length > 1 ? int.parse(args[1]) : flightSeconds * 60;
   final step = args.length > 2 ? double.parse(args[2]) : 1 / 60;
   if (count < 1 || step <= 0) {
@@ -19,13 +25,9 @@ Future<void> main(List<String> args) async {
     optimizations: MetalOptimization.values,
   );
   await gpu.initializeGpuBackend();
-  final city = await Downtown.load(backend);
+  final city = await Downtown.load(backend, width: width, height: height);
   final renderer = city.renderer;
-  final color = backend.context.createTexture(
-    .devicePrivate,
-    downtownWidth,
-    downtownHeight,
-  );
+  final color = backend.context.createTexture(.devicePrivate, width, height);
   try {
     final enc = await Process.start('ffmpeg', [
       '-hide_banner',
@@ -37,7 +39,7 @@ Future<void> main(List<String> args) async {
       '-pix_fmt',
       'rgba',
       '-s',
-      '${downtownWidth}x$downtownHeight',
+      '${width}x$height',
       '-r',
       '60',
       '-i',
@@ -52,17 +54,23 @@ Future<void> main(List<String> args) async {
       '-color_primaries',
       'bt709',
       '-c:v',
-      'libx264',
-      '-preset',
-      'faster',
-      '-threads',
-      '6',
-      '-b:v',
-      '6000k',
-      '-maxrate',
-      '6350k',
-      '-bufsize',
-      '7500k',
+      if (uhd) ...[
+        'h264_videotoolbox',
+        '-b:v',
+        '55M',
+      ] else ...[
+        'libx264',
+        '-preset',
+        'faster',
+        '-threads',
+        '6',
+        '-b:v',
+        '6000k',
+        '-maxrate',
+        '6350k',
+        '-bufsize',
+        '7500k',
+      ],
       '-g',
       '120',
       '-movflags',

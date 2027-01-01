@@ -14,6 +14,12 @@ The [NYC 3-D Building Model](https://data.cityofnewyork.us/d/tnru-abg2) provides
 
 To regenerate `downtown/`, download [DA12, version 20v5](https://github.com/georocket/new-york-city-model-enhanced/releases/download/20v5/DA12_3D_Buildings_Merged.gml.zip) and run `dart tool/build_city_tiles.dart /path/to/DA12_3D_Buildings_Merged.gml.zip` from the example directory. This uses `unzip` and the checked-in `manhattan.json`. The archive SHA-256 is `fc6297e68241da4e46d7ee3a455ef01d31b89db38e59a152053189f28c3f1ba2`.
 
+## Streets and trees
+
+`streets.json.gz` contains a local subset of [NYC Street Centerline (CSCL)](https://data.cityofnewyork.us/d/inkn-q76z) from the City of New York Office of Technology and Innovation and [2015 Street Tree Census](https://data.cityofnewyork.us/d/uvpi-gqnh) from NYC Parks and its volunteers. The 882 centerline records supply paths and road attributes. The 2,029 tree records supply positions and trunk diameters. The builder skips occupied locations, supplements plaza greenery and approximates tree shape. It generates crossings, parking, vehicles, lighting, the memorial plaza and landscaping for this illustration. The motion paths are scripted.
+
+To refresh the snapshot, run `dart tool/build_streets.dart`. For offline conversion, pass a directory containing the corresponding API responses as `streets.json` and `trees.json`. Road and tree positions are in local decimetres. To regenerate tiles with the bundled snapshot, run only the CityGML conversion above. Rebuild the tiles after changing the motion vectors or the direction of sunlight in the ground bake. Changes in the public data can affect the result.
+
 ## Downtown photography
 
 The following photographs from Wikimedia Commons were cropped, perspective corrected, resampled, and mipmapped into the layers of `facades.rgba.gz`. The renderer repeats and tints these materials. They do not identify the occupants or exact facades of the buildings shown. The adaptations retain the indicated licenses. Include these credits and license links with copies. The rendered downtown.jpg and example flight video are offered under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
