@@ -1,5 +1,6 @@
 import 'package:scene_groom/scene_groom.dart';
 import 'package:scene_metal/vegetation.dart';
+import 'package:scene_vegetation/scene_vegetation.dart';
 
 final parkGrass = Map<String, StrandSet>.unmodifiable({
   'nearGrass': grassField(

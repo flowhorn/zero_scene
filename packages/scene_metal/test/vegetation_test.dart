@@ -1,9 +1,9 @@
 @TestOn('mac-os')
 library;
 
-import 'package:scene_groom/scene_groom.dart';
 import 'package:scene_metal/src/metal/generated/api.g.dart';
 import 'package:scene_metal/vegetation.dart';
+import 'package:scene_vegetation/scene_vegetation.dart';
 import 'package:test/test.dart';
 
 import 'fixtures/compute.dart';

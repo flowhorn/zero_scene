@@ -92,7 +92,7 @@ the camera moves. The foreground owns its depth buffer and sits entirely
 in front of the city.
 
 [The grass settings](bin/park_grass.dart) define two fields using the
-shared [scene_groom](../../packages/scene_groom) grass profile. The near field
+shared [scene_vegetation](../../packages/scene_vegetation) grass profile. The near field
 has 201,600 blades with four segments each. The far field has 115,200
 broader blades with two segments each. Each field supplies both the draw
 counts and the constants for its Metal vertex function.
@@ -102,7 +102,7 @@ root and the current wind. The renderer still issues two instanced grass
 draws with no per-frame strand uploads. Flowers share the wind, with a
 separate stem, leaves, petals and pollen disk.
 
-The [elm model](../../packages/scene_groom/lib/src/tree.dart) defines 24 curved, tapered limbs. The park places the tree, leans the crown toward the camera and adds a flared root. Procedural bark
+The [elm model](../../packages/scene_vegetation/lib/src/tree.dart) defines 24 curved, tapered limbs. The park places the tree, leans the crown toward the camera and adds a flared root. Procedural bark
 follows the length and circumference of each limb. Three generations of
 shoots carry the leaves. They share a wind field so the foliage stays
 attached when the branches bend. Early autumn colour varies by shoot.

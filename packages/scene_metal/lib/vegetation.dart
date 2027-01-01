@@ -1,7 +1,8 @@
-/// Metal adapters for the pure Dart grass and tree profiles in scene_groom.
+/// Metal adapters for the pure Dart grass and tree profiles in scene_vegetation.
 library;
 
 import 'package:scene_groom/scene_groom.dart';
+import 'package:scene_vegetation/scene_vegetation.dart';
 
 part 'src/vegetation_patches.dart';
 

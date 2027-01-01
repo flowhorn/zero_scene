@@ -1,4 +1,4 @@
-import 'random.dart';
+import '../strand_sampling.dart';
 
 /// One jittered root per cell on an XZ rectangle, in row-major order.
 /// The seed is also the stable strand identifier for appearance and motion.

@@ -1,7 +1,8 @@
 import 'dart:math' as math;
 
-import 'guide.dart';
-import 'random.dart';
+import 'package:scene_groom/scene_groom.dart';
+import 'package:scene_groom/strand_sampling.dart';
+
 import 'vegetation.dart';
 
 /// Lightweight crown for instanced trees. One leader supports multiple

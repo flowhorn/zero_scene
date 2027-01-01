@@ -11,7 +11,7 @@ and links Metal, Foundation and QuartzCore using the selected Xcode SDK.
 ## Vegetation
 
 Import `package:scene_metal/vegetation.dart` for Metal shader adapters for
-[scene_groom](../scene_groom#vegetation). The [park](../../examples/macos_standalone/bin/park.dart)
+[scene_vegetation](../scene_vegetation). The [park](../../examples/macos_standalone/bin/park.dart)
 uses `meadowSource` and `branchingTreeSource` to specialize its strand layer.
 The [Manhattan example](../../examples/macos_standalone/bin/downtown_foliage.dart)
 uses `MetalVegetation` to derive the meshlet draw counts and plant shaders

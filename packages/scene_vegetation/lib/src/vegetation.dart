@@ -1,6 +1,5 @@
-import 'random.dart';
-import 'strand_grid.dart';
-import 'strand_set.dart';
+import 'package:scene_groom/scene_groom.dart';
+import 'package:scene_groom/strand_sampling.dart';
 
 /// Taper, bend and pigment shared by lawn fields of different densities.
 StrandSet grassField(StrandGrid roots, int segments, double radius) =>

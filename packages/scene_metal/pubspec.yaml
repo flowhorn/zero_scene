@@ -6,6 +6,8 @@ environment:
 dependencies:
   scene_groom:
     path: ../scene_groom
+  scene_vegetation:
+    path: ../scene_vegetation
   zero_scene_renderer:
     path: ../zero_scene_renderer
   vector_math: ^2.1.4

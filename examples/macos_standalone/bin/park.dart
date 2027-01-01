@@ -5,9 +5,9 @@ import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
 import 'package:scene_formats_groom/groom.dart';
-import 'package:scene_groom/scene_groom.dart';
 import 'package:scene_metal/scene_metal.dart';
 import 'package:scene_metal/vegetation.dart';
+import 'package:scene_vegetation/scene_vegetation.dart';
 import 'package:vector_math/vector_math.dart';
 import 'package:zero_scene_gpu/gpu_backend.dart' as gpu;
 

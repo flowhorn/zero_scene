@@ -1,7 +1,21 @@
-import 'package:scene_groom/scene_groom.dart';
+import 'package:scene_vegetation/scene_vegetation.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('default grass keeps its root sequence across the LOD boundary', () {
+    final field = GrassPatch();
+    // Sample both sides of the coarse draw cutoff with a wrapping patch ID.
+    for (final (index, seed, x, z, retained) in [
+      (143, 763773876, .9030280191368527, .9128592816988625, true),
+      (144, 1068051082, -.8370311934418149, -.8953540698687236, false),
+    ]) {
+      final root = field.rootAt(index, patch: 0xffffffff);
+      expect((root.seed, root.retained), (seed, retained));
+      expect(root.x, closeTo(x, 1e-12));
+      expect(root.z, closeTo(z, 1e-12));
+    }
+  });
+
   test('nested grids retain a randomly chosen blade in each coarse cell', () {
     final field = GrassPatch(jitter: 0);
     expect((field.near.count, field.far.count), (1296, 144));

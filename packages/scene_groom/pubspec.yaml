@@ -1,5 +1,5 @@
 name: scene_groom
-description: Procedural grass, trees and strand grooms for Scene in pure Dart.
+description: Procedural strands, guide curves and surface grooms for Scene in pure Dart.
 publish_to: none
 environment:
   sdk: ^3.10.0
