@@ -13,6 +13,7 @@ import 'package:stress_scenes/instanced_city.dart';
 import 'downtown.dart';
 import 'field.dart';
 import 'meshlet_city.dart';
+import 'park.dart';
 
 const width = 1152, height = 768;
 
@@ -41,6 +42,10 @@ Future<void> _render(List<String> args) async {
     engine: Directory.fromUri(engine),
   );
   print('Metal: ${backend.deviceName}');
+  if (args.contains('--park')) {
+    await gpu.initializeGpuBackend();
+    return runPark(backend, args);
+  }
   if (args.contains('--downtown')) {
     await gpu.initializeGpuBackend();
     return runDowntown(backend, args);

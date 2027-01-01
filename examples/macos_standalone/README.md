@@ -43,6 +43,12 @@ the [packaged shaders](../../packages/scene_metal/assets/macos) and compiles
 them through Metal on demand. Headless mode uses the installed Dart VM
 and skips the Flutter Zero download.
 
+## Riverside park
+
+Run `dart run bin/main.dart --park` for a ground-level view across the Hudson.
+Add `--stats` for the live performance overlay. The [park guide](PARK.md)
+covers the windblown meadow, falling leaves and headless captures.
+
 ## Downtown flight
 
 ![The Financial District rendered on Metal](downtown.jpg)
