@@ -8,11 +8,11 @@ import 'dart:typed_data';
 
 import 'package:scene_core/src/generated_assets/generated_assets.dart'
     show ShaderBundleBackend;
-import 'package:scene_core/src/gpu/web/shader_bundle_generated.dart';
+import 'package:scene_core/src/gpu/web/shader_bundle.dart';
 
 export 'package:scene_core/src/generated_assets/generated_assets.dart'
     show ShaderBundleBackend;
-export 'package:scene_core/src/gpu/web/shader_bundle_generated.dart'
+export 'package:scene_core/src/gpu/web/shader_bundle.dart'
     show
         BackendShader,
         ShaderStage,

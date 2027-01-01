@@ -1,8 +1,8 @@
 diff --git a/packages/scene3d/lib/scene.dart b/packages/scene3d/lib/scene.dart
-index f7830d3..45d0cd2 100644
+index e52305e..c6feb45 100644
 --- a/packages/scene3d/lib/scene.dart
 +++ b/packages/scene3d/lib/scene.dart
-@@ -247,7 +247,8 @@ export 'src/geometry/splat_geometry.dart' show SplatCropMode;
+@@ -277,7 +277,8 @@ export 'src/geometry/splat_geometry.dart' show SplatCropMode;
  export 'src/splats/gaussian_splats.dart' show GaussianSplats;
  export 'src/splats/splat_codec.dart' show SplatFormat;
  export 'src/splats/splat_data.dart' show SplatColorSpace, SplatData;
@@ -25,10 +25,10 @@ index 0d2aa06..c4168a0 100644
      if (staticShadowChanged) {
        node.internalRenderScene?.markStaticShadowDirty();
 diff --git a/packages/scene3d/lib/src/geometry/geometry.dart b/packages/scene3d/lib/src/geometry/geometry.dart
-index 4cb1fb6..60567dd 100644
+index 488bc9f..4a712f1 100644
 --- a/packages/scene3d/lib/src/geometry/geometry.dart
 +++ b/packages/scene3d/lib/src/geometry/geometry.dart
-@@ -1252,14 +1252,24 @@ abstract class Geometry {
+@@ -1270,14 +1270,24 @@ abstract class Geometry {
      double depthBias = 0.0,
    });
  
@@ -61,7 +61,7 @@ index 4cb1fb6..60567dd 100644
    @internal
    IndirectDrawBuffer? indirectDrawBuffer;
  
-@@ -1272,19 +1282,13 @@ abstract class Geometry {
+@@ -1290,19 +1300,13 @@ abstract class Geometry {
      final indirect = indirectDrawBuffer;
      if (indirect != null && _windowFirst == 0 && _windowCount == null) {
        if (gpu.supportsIndirectDraw) {
@@ -1128,10 +1128,10 @@ index 98066a8..4008e38 100644
    _countDraw(vertexCount, instanceCount, indexed: false);
    pass.draw(vertexCount, instanceCount: instanceCount);
 diff --git a/packages/scene3d/lib/src/render/render_scene.dart b/packages/scene3d/lib/src/render/render_scene.dart
-index 364d027..73e34ac 100644
+index dfb31bd..2930dc3 100644
 --- a/packages/scene3d/lib/src/render/render_scene.dart
 +++ b/packages/scene3d/lib/src/render/render_scene.dart
-@@ -330,6 +330,15 @@ class RenderItem {
+@@ -331,6 +331,15 @@ class RenderItem {
    /// Whether each instance is culled after this item's aggregate BVH test.
    bool cullInstances = false;
  
@@ -1147,7 +1147,7 @@ index 364d027..73e34ac 100644
    /// Whether translucent instances are sorted back to front within this item.
    bool sortTransparentInstances = true;
  
-@@ -359,6 +368,7 @@ class RenderItem {
+@@ -360,6 +369,7 @@ class RenderItem {
    /// instance layout, only the dirty index spans are repacked.
    @internal
    void refreshInstanceData({List<({int start, int end})>? dirtyRanges}) {

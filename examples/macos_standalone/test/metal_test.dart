@@ -11,7 +11,7 @@ import 'package:scene_core/gpu.dart' show textureLimits;
 import 'package:zero_scene_gpu/gpu_backend.dart' as gpu;
 import 'package:scene_core/src/generated_assets/generated_assets.dart';
 // Inspect the raw test fixtures, including targets the renderer never loads.
-import 'package:scene_core/src/gpu/web/shader_bundle_generated.dart' as fb;
+import 'package:scene_core/src/gpu/web/shader_bundle.dart' as fb;
 import 'package:scene3d/scene.dart';
 import 'package:scene_metal/scene_metal.dart';
 import 'package:stress_scenes/column_field.dart';
@@ -74,6 +74,7 @@ void main() {
         'canvas',
         'compute',
         'parallax',
+        'points',
         'physical#shaderbundle',
         'terrain#shaderbundle',
       });

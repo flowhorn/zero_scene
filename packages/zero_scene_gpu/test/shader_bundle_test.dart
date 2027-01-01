@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:zero_scene_gpu/shader_bundle.dart' as bundle;
-import 'package:scene_core/src/gpu/web/shader_bundle_generated.dart' as fb;
+import 'package:scene_core/src/gpu/web/shader_bundle.dart' as fb;
 import 'package:test/test.dart';
 
 void main() {

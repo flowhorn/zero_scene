@@ -55,7 +55,7 @@
       "id": "base",
       "owner": "scene3d",
       "file": "shaderbundle.base.shaderbundle",
-      "stamp": "7404a82fcf0e5384",
+      "stamp": "7b9d9ac993621139",
       "target": "metalDesktop"
     },
     {
@@ -80,6 +80,14 @@
       "owner": "scene3d",
       "file": "shaderbundle.parallax.shaderbundle",
       "stamp": "189aa47d6a6b4664",
+      "target": "metalDesktop"
+    },
+    {
+      "family": "shaderBundle",
+      "id": "points",
+      "owner": "scene3d",
+      "file": "shaderbundle.points.shaderbundle",
+      "stamp": "e376f122527c642b",
       "target": "metalDesktop"
     }
   ]
