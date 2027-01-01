@@ -57,7 +57,7 @@ This experiment started in [flutter_scene#790](https://github.com/bdero/flutter_
 - [third_party/flutter_scene](third_party/flutter_scene) pins upstream master at [246f7207](https://github.com/bdero/flutter_scene/commit/246f72079d7b437295581b0d3c41349d4f92ce38) using a Git submodule.
 - [zero_scene_gpu](packages/zero_scene_gpu) imports the pinned internal GPU interfaces and supplies the experimental indexed draw helpers. These interfaces may change between upstream revisions.
 - [zero_scene_renderer](packages/zero_scene_renderer) schedules render passes and partitions indexed geometry into meshlets in plain Dart.
-- [scene_groom](packages/scene_groom) describes procedural roots and tapered strands in pure Dart. The [park](examples/macos_standalone/PARK.md) uses it for the meadow and puppy.
+- [scene_groom](packages/scene_groom) defines grass, trees and fur in pure Dart. The [park](examples/macos_standalone/PARK.md) uses it for the meadow, elm and puppy. The Manhattan flight uses its grass patches and instanced tree crowns.
 - [scene_character](packages/scene_character) mixes gait clips by speed and plants the feet of rigged Scene characters on uneven ground. The park uses it for Dash.
 - [scene_formats_groom](packages/scene_formats_groom) reads and writes procedural surface groom recipes. It is an optional dependency for apps that load coat assets.
 - [scene_metal](packages/scene_metal/README.md) includes the [Metal bindings](packages/scene_metal/lib/src/metal), backend, native command encoder, macOS host and packaged shaders.

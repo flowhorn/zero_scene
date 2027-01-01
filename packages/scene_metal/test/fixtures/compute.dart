@@ -13,12 +13,19 @@ kernel void square(device float *values [[buffer(0)]],
 }
 ''';
 
+List<double> square(MTLDevice device) =>
+    runKernel(device, _source, 'square', const [1.0, 2.0, 3.0, 4.0]);
+
 /// Compile Metal source, dispatch a single threadgroup and read the results.
-List<double> square(MTLDevice device) {
-  final library = device.makeLibrary(source: _source)!;
-  final function = library.makeFunction(name: 'square')!;
+List<double> runKernel(
+  MTLDevice device,
+  String source,
+  String entry,
+  List<double> inputs,
+) {
+  final library = device.makeLibrary(source: source)!;
+  final function = library.makeFunction(name: entry)!;
   final pipeline = device.makeComputePipelineState(function: function)!;
-  const inputs = [1.0, 2.0, 3.0, 4.0];
   final buffer = device.makeBuffer(
     length: inputs.length * sizeOf<Float>(),
     options: .storageModeShared,

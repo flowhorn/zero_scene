@@ -1,6 +1,3 @@
-#include <metal_stdlib>
-using namespace metal;
-
 // Positions are relative to the lawn centre. Alpha stores a signed circle of
 // confusion until the final pass (0 = near, .5 = sharp, 1 = distant).
 struct View { float4x4 vp; float4 eyeTime; float4 dog; float4 gait; float4 gesture; float4 paw[4]; };
@@ -20,16 +17,6 @@ vertex Screen fullscreen(uint i [[vertex_id]]) {
   return {float4(uv*float2(2,-2)+float2(-1,1),0,1),uv};
 }
 
-uint scramble(uint x) {
-  x ^= x >> 16;
-  x *= 0x7feb352du;
-  x ^= x >> 15;
-  x *= 0x846ca68bu;
-  return x ^ (x >> 16);
-}
-float rand01(uint x) { return float(scramble(x)>>8)*(1.0/16777216.0); }
-float2 direction(float a) { return float2(cos(a),sin(a)); }
-
 // A patch of sunlight with softer shadows from foliage on the promenade.
 float dapples(float2 p, float t) {
   float2 q = p+float2(.055*sin(6*t+p.y*2),.04*cos(t*10+p.x));
@@ -37,9 +24,6 @@ float dapples(float2 p, float t) {
               +.42*sin(q.x*10+sin(q.y*13))+.33*cos(q.y*18+q.x*5);
   return smoothstep(-1.08,.22,shade+.38);
 }
-float3 grassVariation(float2 p);
-float2 meadowGust(float2 p,float t);
-float meadowValue(float2 p);
 #ifdef PARK_DASH
 float parkGround(float2 p);
 float parkRoute(float2 p);
@@ -56,20 +40,12 @@ fragment float4 backdrop(Screen s [[stage_in]], texture2d<float> skyline [[textu
 
 // The adapter in park_grass.dart specializes one entry per StrandSet.
 // Match StrandGrid.rootAt and StrandSet.sample without a per-blade buffer.
-struct StrandField {
-  uint columns, firstSeed;
-  float2 origin, spacing;
-  float stepSize, radius, taper, taperPower;
-  float lean, shortening;
-  float3 colorA, colorB;
-};
-
 Sprig blade(uint v, uint i, constant View& view, StrandField field) {
   uint seed = i + field.firstSeed;
   float2 jitter = float2(rand01(seed*7+1),rand01(seed*7+2));
   float2 grid = float2(i%field.columns,i/field.columns);
   float2 p = (grid+jitter)*field.spacing+field.origin;
-  float t = view.eyeTime.w*tau/40.;
+  float t = view.eyeTime.w*tau/parkDuration;
   float a = tau*rand01(seed*7+3);
   float r = rand01(seed*7+4), hue = rand01(seed*7+5);
   float3 growth=grassVariation(p);
@@ -137,7 +113,7 @@ vertex Sprig flowers(uint v [[vertex_id]],uint i [[instance_id]],constant View& 
   uint group = id/5;
   float2 root = float2(rand01(23*group+4),rand01(23*group+7))*float2(12,9)-float2(7,7);
   root += .43*direction(rand01(id*9+1)*tau)*rand01(id*9+2);
-  float t = view.eyeTime.w*tau/40.;
+  float t = view.eyeTime.w*tau/parkDuration;
   // A few blooms close enough to resolve their individual petals.
   if (id<5) root=float2(-.61+.083*float(id),-.49+.21*sin(4.5*id));
   if (id==5) root=float2(.29,-.24);
@@ -297,103 +273,37 @@ fragment float4 resolveOverlay(Screen s [[stage_in]],texture2d<float> image [[te
   return c;
 }
 
-// A spreading elm. The first eight curves carry the weight of the crown.
-// The last sixteen end in sprays of flexible shoots. Positions are metres
-// from the root, with the two radii in the last column.
 constant float3 root = float3(-6.00,0,-7.55);
 float3 elmPosition(float3 p) {
   // Lean the upper crown inland to frame the tower across the river.
   p.x-=.16*max(p.x,0.)+.06*p.y+.34*smoothstep(2.,4.,p.x);
   return root+p;
 }
-struct Limb { float3 a,b,c,d; float2 radius; };
-constant Limb elm[] = {
-  {{0,-.12,0},{-.24,.64,.04},{.19,.88,0},{.11,1.58,.04},{.312,.226}},
-  {{.10,1.40,.04},{-.14,2,.15},{-.72,2.14,.20},{-.78,3.43,.34},{.211,.10}},
-  {{.10,1.28,0},{.54,2.13,-.09},{1.19,1.59,-.34},{1.85,2.50,-.43},{.162,.078}},
-  {{.08,1.59,0},{.17,2.51,-.14},{.61,2.58,-.32},{.48,3.59,-.56},{.154,.071}},
-  {{-.24,1.97,.16},{-.92,2.51,.21},{-1.42,1.99,.53},{-2.15,2.81,.59},{.133,.06}},
-  {{.23,1.53,-.05},{.78,1.97,-.8},{.26,2.15,-1.34},{.97,2.64,-2.14},{.095,.046}},
-  {{-.60,2.56,.25},{-.53,3.13,.77},{.14,2.96,1.26},{.41,3.67,1.82},{.096,.04}},
-  {{1.02,1.905,-.251},{1.33,1.95,-.09},{1.78,2.01,.54},{2.54,2.37,1.03},{.060,.030}},
-
-  {{-.74,3.15,.31},{-.88,3.66,.48},{-.40,4.38,.49},{-.54,4.79,.73},{.104,.03}},
-  {{-.70,2.81,.29},{-1.1,3.68,.22},{-1.65,3.39,.10},{-2.16,4.26,.04},{.088,.03}},
-  {{-2.10,2.75,.58},{-2.46,3.2,.72},{-2.89,2.74,.90},{-3.20,3.1,1.15},{.062,.025}},
-  {{-1.35,2.32,.42},{-1.29,2.55,.97},{-1.93,2.31,1.49},{-2.02,2.66,1.83},{.066,.022}},
-  {{.48,3.51,-.53},{.61,4.03,-.57},{.98,4.16,-.58},{1.18,4.82,-.67},{.072,.026}},
-  {{.38,2.73,-.28},{.91,3.32,-.13},{1.58,2.96,.28},{1.97,3.81,.50},{.088,.029}},
-  {{.96,2.62,-2.12},{1.54,3.03,-2.25},{1.78,2.73,-2.63},{2.11,3.08,-2.58},{.05,.021}},
-  {{.61,2.26,-1.46},{.40,2.53,-1.86},{-.4,2.31,-2.24},{-.74,2.71,-2.45},{.044,.02}},
-  {{1.81,2.46,-.42},{2.29,3.07,-.41},{2.56,2.84,-.35},{2.92,3.43,-.12},{.073,.028}},
-  {{1.42,2.11,-.36},{1.97,2.36,-.76},{2.28,1.93,-1.03},{2.78,2.29,-1.16},{.055,.019}},
-  {{1.79,2.44,-.43},{2.03,2.98,-.62},{1.64,3.42,-.75},{1.96,4.05,-1.13},{.056,.025}},
-  {{2.50,2.35,1.0},{2.89,2.56,1.22},{3.10,2.49,1.48},{3.37,2.91,1.59},{.039,.016}},
-  {{1.88,2.13,.54},{2.20,2.50,.90},{1.98,2.83,1.29},{2.24,3.04,1.64},{.037,.018}},
-  {{.38,3.61,1.8},{.82,4.19,1.92},{1.47,3.95,2.05},{1.79,4.26,2.41},{.042,.02}},
-  {{-.28,3.04,.98},{-.35,3.6,1.51},{-.97,3.68,1.72},{-1.13,4.03,2.09},{.051,.019}},
-  {{.56,1.82,-.16},{.84,2.19,.28},{.55,2.64,.72},{.95,2.95,1.12},{.061,.021}},
-};
-
-float3 at(Limb l,float u) {
-  float s=1.-u;
-  return (s*s*s)*l.a+3.*u*s*(s*l.b+u*l.c)+(u*u*u)*l.d;
-}
-
-// Shared by rigid and flexible geometry so the joints stay connected.
-float3 sway(float3 p,float t) {
-  float f=.5+.5*sin(p.z*1.7+p.x-9.*t);
-  return p+smoothstep(2.,4.6,length(p))*float3(.11*f,.034*sin(p.x*3.-t*12.),.035*f);
-}
-
 vertex Sprig branches(uint v [[vertex_id]],uint i [[instance_id]],constant View& view [[buffer(0)]]) {
-  uint id=i/20;
-  Limb l=elm[id];
-  float u=(i%20+(v&1))/20.;
+  uint id=i/treeSegments;
+  Limb l=treeLimbs[id];
+  float u=float(i%treeSegments+(v&1))/float(treeSegments);
   float3 p=at(l,u);
   float3 axis=normalize(at(l,u+.001)-at(l,u-.001));
   float3 x=normalize(cross(axis,float3(0,0,1)));
-  float theta=tau*float(v/2)/20.;
+  float theta=tau*float(v/2)/float(treeSides);
   float3 n=x*cos(theta)+cross(axis,x)*sin(theta);
   float flare=id==0 ? exp(-5.*max(p.y,0.)) : .0;
   float rib=sin(5.*theta+3.*u)+.55*cos(8.*theta-u*4.);
   float r=mix(l.radius.x,l.radius.y,u)+flare*(.145+.088*rib);
-  p=sway(p,view.eyeTime.w*tau/40.)+n*(r*(1.+.037*rib));
+  p=sway(p,view.eyeTime.w*tau/parkDuration)+n*(r*(1.+.037*rib));
   float sun=saturate(dot(n,normalize(float3(.82,.55,.31))));
   float3 color=mix(float3(.104,.094,.084),float3(.25,.201,.154),n.y*.26+.34+.29*sun);
-  color+=float3(.285,.219,.149)*sun*dapples(p.xy+float2(0,1.42),view.eyeTime.w*tau/40.);
+  color+=float3(.285,.219,.149)*sun*dapples(p.xy+float2(0,1.42),view.eyeTime.w*tau/parkDuration);
   color*=1.-.67*flare;
   float2 uv=float2(theta*l.radius.x,u*distance(l.a,l.d));
   return {view.vp*float4(elmPosition(p),1),color,uv,woodMaterial};
 }
 
-// Two bits per generation select a shoot. Replaying a path gives identical
-// attachment points for the twigs and their leaves without a CPU-side mesh.
-Limb shoot(uint path,uint depth) {
-  Limb l=elm[8+(path&15)];
-  for(uint j=0;j<depth;j++) {
-    uint bits=4+j*2;
-    uint parent=path&((1u<<bits)-1u);
-    uint bud=(path>>bits)&3u;
-    uint k=(parent+(bud<<bits))*13+j*7719;
-    float u=bud==3 ? 1. : .31+.22*bud+.12*rand01(k);
-    float3 p=at(l,u);
-    float3 axis=normalize(p-at(l,u-.08));
-    float angle=bud*2.4+tau*rand01(parent*13+j*7719+1);
-    float2 d=direction(angle);
-    float3 dir=normalize(.66*axis+float3(d.x,rand01(k+2)-.58,d.y));
-    float len=(.54+.38*rand01(k+3))*pow(.68,float(j));
-    float r=l.radius.y*(.74+.28*rand01(k+4));
-    l={p,p+len*(.20*axis+.14*dir),p+len*(.63*dir+float3(0,-.12,0)),
-       p+len*dir,float2(r,r*.55)};
-  }
-  return l;
-}
 vertex Sprig twigs(uint v [[vertex_id]],uint i [[instance_id]],constant View& view [[buffer(0)]]) {
-  uint depth=i<64 ? 1 : (i<320 ? 2 : 3);
-  Limb l=shoot(i-(depth==1 ? 0 : (depth==2 ? 64 : 320)),depth);
+  Limb l=twigAt(i);
   float u=float(v/2)/3., side=(v&1) ? 1. : -1.;
-  float t=view.eyeTime.w*tau/40.;
+  float t=view.eyeTime.w*tau/parkDuration;
   float3 p=sway(at(l,u),t);
   float3 across=normalize(cross(l.d-l.a,elmPosition(p)-view.eyeTime.xyz));
   p+=side*across*mix(l.radius.x,l.radius.y,u);
@@ -401,12 +311,12 @@ vertex Sprig twigs(uint v [[vertex_id]],uint i [[instance_id]],constant View& vi
 }
 
 vertex Sprig leaves(uint v [[vertex_id]],uint i [[instance_id]],constant View& view [[buffer(0)]]) {
-  uint path=i/32, seed=i*11;
-  Limb l=shoot(path,3);
-  float t=view.eyeTime.w*tau/40.;
-  float s=(float(i%32)+rand01(seed))/32.;
+  uint path=i/terminalLeaves, seed=i*11;
+  Limb l=shoot(path,treeDepth);
+  float t=view.eyeTime.w*tau/parkDuration;
+  float s=(float(i%terminalLeaves)+rand01(seed))/float(terminalLeaves);
   float3 p=sway(at(l,s),t);
-  float2 d=direction(2.40*(i%32)+4.*rand01(path)+rand01(seed+1));
+  float2 d=direction(2.40*(i%terminalLeaves)+4.*rand01(path)+rand01(seed+1));
   float wave=sin(21.*t+p.x*5.+p.z*7.);
   float3 aim=normalize(float3(d.x,rand01(seed+2)-.69+.21*wave,d.y)+.56*normalize(l.d-l.a));
   float3 crosswise=normalize(cross(aim,float3(.43*wave,1.,rand01(seed+3)-.5)));
@@ -420,7 +330,7 @@ vertex Sprig leaves(uint v [[vertex_id]],uint i [[instance_id]],constant View& v
   float3 color=mix(float3(.036,.103,.069),float3(.33,.48,.086),backlight);
   color=mix(color,float3(.87,.86,.21),pow(backlight,4.)*.83);
   // Colour changes in patches along the same shoot, starting at exposed tips.
-  float warmth=.52*rand01((path&255)+941)+.29*rand01(path+134)
+  float warmth=.52*rand01((path%(terminalCount*4u*4u))+941)+.29*rand01(path+134)
                +.14*rand01(seed+7)+.19*backlight;
   float3 gold=mix(float3(.29,.103,.028),float3(1.23,.86,.084),backlight);
   gold.g*=.60+.49*rand01(path+868);
@@ -433,11 +343,11 @@ vertex Sprig leaves(uint v [[vertex_id]],uint i [[instance_id]],constant View& v
 // the leaf has settled below the blades, including across the loop boundary.
 vertex Sprig fallingLeaves(uint v [[vertex_id]],uint i [[instance_id]],constant View& view [[buffer(0)]]) {
   uint k=7281+i*17;
-  float release=40.*rand01(k);
-  float age=40.*fract((view.eyeTime.w-release)/40.);
+  float release=parkDuration*rand01(k);
+  float age=parkDuration*fract((view.eyeTime.w-release)/parkDuration);
   if(age>12.) return {float4(2,2,2,1),float3(0),float2(0),leafMaterial};
-  uint path=(scramble(k+1)&1008u)+5+scramble(k+2)%11;
-  float3 p=elmPosition(sway(shoot(path,3).d,release*tau/40.));
+  uint path=(scramble(k+1)%treeTips/terminalCount)*terminalCount+5+scramble(k+2)%(terminalCount-5);
+  float3 p=elmPosition(sway(shoot(path,treeDepth).d,release*tau/parkDuration));
   float duration=p.y/(.62+.31*rand01(k+3));
   float f=saturate(age/duration);
   float phase=tau*rand01(k+4);

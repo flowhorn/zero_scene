@@ -5,7 +5,9 @@ import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
 import 'package:scene_formats_groom/groom.dart';
+import 'package:scene_groom/scene_groom.dart';
 import 'package:scene_metal/scene_metal.dart';
+import 'package:scene_metal/vegetation.dart';
 import 'package:vector_math/vector_math.dart';
 import 'package:zero_scene_gpu/gpu_backend.dart' as gpu;
 
@@ -67,6 +69,10 @@ Future<MetalStrandLayer> meadow(
   final source = StringBuffer();
   if (puppy || dash != null) source.writeln('#define PARK_ANIMAL 1');
   if (dash != null) source.writeln('#define PARK_DASH 1');
+  source.writeln('#include <metal_stdlib>\nusing namespace metal;');
+  source.writeln('constant float parkDuration = $flightSeconds.;');
+  source.writeln(meadowSource(MeadowWind()));
+  source.writeln(branchingTreeSource(spreadingElm));
   source.writeln(await shader('park'));
   source.writeln(parkGrassShader);
   final groom = puppy
@@ -119,9 +125,13 @@ Future<MetalStrandLayer> meadow(
         ),
       // Each of the 24 curves has 20 rings of quads. The final 16
       // split four ways three times, with 32 leaves per terminal shoot.
-      (vertex: 'branches', vertices: 42, count: 24 * 20),
-      (vertex: 'twigs', vertices: 8, count: 16 * (4 + 16 + 64)),
-      (vertex: 'leaves', vertices: 8, count: 16 * 64 * 32),
+      (
+        vertex: 'branches',
+        vertices: spreadingElm.ringVertices,
+        count: spreadingElm.limbStrips,
+      ),
+      (vertex: 'twigs', vertices: 8, count: spreadingElm.twigCount),
+      (vertex: 'leaves', vertices: 8, count: spreadingElm.leafCount),
       (vertex: 'fallingLeaves', vertices: 14, count: 64),
       (vertex: 'flowers', vertices: 10, count: 720 * 16),
       if (dash != null) ...[

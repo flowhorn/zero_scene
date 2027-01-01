@@ -58,7 +58,7 @@ final class GroomGuide {
     if (!_finite(first) ||
         !_finite(second) ||
         !_finite(tip) ||
-        first == (0, 0, 0) ||
+        first == (0.0, 0.0, 0.0) ||
         second == tip) {
       throw ArgumentError('Expected finite controls and nonzero end tangents');
     }

@@ -73,7 +73,7 @@ void _plantSurvey(List census) {
     }
     final p = Vector3(x, 0, z);
     if (_detail(p) == null) return;
-    final r = ((height - 1) / 2.52).clamp(1.35, 7.8);
+    final r = _treeProfile.radiusForHeight(height).clamp(1.35, 7.8);
     _plant(p, r);
     final gap = math.max(3.6, r * 1.52);
     for (int dz = -gap.ceil(); dz <= gap.ceil(); dz++) {

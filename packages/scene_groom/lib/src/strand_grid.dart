@@ -1,3 +1,5 @@
+import 'random.dart';
+
 /// One jittered root per cell on an XZ rectangle, in row-major order.
 /// The seed is also the stable strand identifier for appearance and motion.
 final class StrandGrid {
@@ -51,19 +53,8 @@ final class StrandGrid {
     final seed = firstSeed + layer * count + index;
     return (
       seed: seed,
-      x: x + (index % columns + _random(seed * 7 + 1)) * cellWidth,
-      z: z + (index ~/ columns + _random(seed * 7 + 2)) * cellDepth,
+      x: x + (index % columns + randomRoot(seed * 7 + 1)) * cellWidth,
+      z: z + (index ~/ columns + randomRoot(seed * 7 + 2)) * cellDepth,
     );
   }
-}
-
-// Split the product to keep its low 32 bits exact on JavaScript targets.
-int _mul32(int a, int b) =>
-    ((a & 0xffff) * b + ((a >>> 16) * (b & 0xffff) << 16)) & 0xffffffff;
-
-double _random(int seed) {
-  var x = seed & 0xffffffff;
-  x = _mul32(x ^ (x >>> 16), 0x7feb352d);
-  x = _mul32(x ^ (x >>> 15), 0x846ca68b);
-  return ((x ^ (x >>> 16)) >>> 8) / 16777216;
 }

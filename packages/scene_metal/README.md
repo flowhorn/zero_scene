@@ -8,6 +8,16 @@ The [Metal bindings](lib/src/metal) are part of this package. The
 [build hook](hook/build.dart) compiles [the Objective-C bridge](native/metal.m)
 and links Metal, Foundation and QuartzCore using the selected Xcode SDK.
 
+## Vegetation
+
+Import `package:scene_metal/vegetation.dart` for Metal shader adapters for
+[scene_groom](../scene_groom#vegetation). The [park](../../examples/macos_standalone/bin/park.dart)
+uses `meadowSource` and `branchingTreeSource` to specialize its strand layer.
+The [Manhattan example](../../examples/macos_standalone/bin/downtown_foliage.dart)
+uses `MetalVegetation` to derive the meshlet draw counts and plant shaders
+from the same grass and tree profiles. The application supplies patch positions,
+terrain access and fragment lighting.
+
 ## Rendering
 
 `installMetal` installs the host and GPU backend before `Scene.preload()`.

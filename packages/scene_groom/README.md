@@ -1,6 +1,6 @@
 # scene_groom
 
-This experimental Dart package describes procedural strands. It has no
+This experimental Dart package describes procedural strands, grass and trees. It has no
 runtime dependencies. The first use is the [riverside meadow](../../examples/macos_standalone/PARK.md).
 
 A `StrandGrid` places one root in each cell of a local XZ rectangle. The
@@ -33,8 +33,41 @@ Use `rootAt` and `sample` for random access, tests and reference geometry.
 For culling, call `bounds` with limits that include wind and width variation.
 The [park adapter](../../examples/macos_standalone/bin/park_grass.dart)
 specializes the Metal shader at layer creation. The GPU evaluates the same
-profile from vertex and instance IDs. The park owns its wind, lighting,
-height distribution and choice of near and far fields.
+profile from vertex and instance IDs. The park selects the lighting, wind strength, height distribution and field layout.
+
+## Vegetation
+
+`grassField` gives any `StrandGrid` the meadow's taper and pigment range.
+Use separate grids for adjacent lawns, or `GrassPatch` for two levels
+of detail over the same ground. For a patch, sample `GrassPatch.rootAt`
+with a stable patch ID. At coarse detail draw the first `patch.far.count`
+indices, preserving a randomly chosen fine blade per coarse cell.
+
+```dart
+import 'package:scene_groom/scene_groom.dart';
+
+void main() {
+  final patch = GrassPatch();
+  final root = patch.rootAt(17, patch: 71);
+  final crown = TreeCrown();
+  final radius = crown.radiusForHeight(13.6);
+  final twig = spreadingElm.shoot(42, depth: 3);
+  print((root.x, root.z, crown.centerHeight(radius), twig.tip));
+}
+```
+
+`TreeCrown` describes inexpensive instanced trees. It converts between
+measured height and crown radius and determines how many leaves stay
+visible at distance. `VegetationLod` supplies the blend, fade and culling
+distances for grass and crowns. `MeadowWind` controls spatial variation
+and gust strength. The scene supplies the loop duration.
+
+For an individual tree, `BranchingTree` combines cubic `TreeLimb` curves
+with recursive shoots. `twigAt` maps each instance to its generation
+and path. Call `shoot` to sample that same rest-pose curve in Dart.
+The [Metal adapter](../scene_metal/lib/vegetation.dart) reconstructs these
+curves in the vertex shader. Terrain, tree placement and lighting stay
+with the application.
 
 ## Surface grooms
 
