@@ -100,6 +100,7 @@ final class MetalMeshletRenderer {
         _device.makeLibrary(
           source:
               '${pages == null ? "" : "#define PAGED_GEOMETRY 1\n"}'
+              '${pages?.pinDetail == true ? "#define PIN_DETAIL 1\n" : ""}'
               '${pageVertexSource == null ? "" : "#define ANIMATE_PAGES 1\n"}'
               '$_meshletSource\n${pageVertexSource ?? ""}\n${materialSource ?? _defaultMeshletMaterial}',
         ) ??
@@ -160,7 +161,7 @@ final class MetalMeshletRenderer {
   final List<Texture> materialTextures;
   _Buffer? _textures;
   _PagePool? _pool;
-  int get residentPages => _pool?._slots.length ?? 0;
+  int get residentPages => _pool?._fixed?.length ?? _pool?._slots.length ?? 0;
   int get pageUploads => _pool?.uploads ?? 0;
   int get pageEvictions => _pool?.evictions ?? 0;
   Future<void> waitForPages() async {
@@ -485,6 +486,7 @@ final class MetalMeshletRenderer {
     }
     frame.busy = true;
     try {
+      if (_pool?.needsPreload == true) await waitForPages();
       camera._write(frame.data, this);
       frame.uniform.overwrite(ByteData.sublistView(frame.data));
       final commands = _Commands(backend._context);

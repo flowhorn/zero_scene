@@ -57,33 +57,40 @@ dart run tool/record_downtown.dart flight.mp4
 dart run tool/record_downtown.dart --4k flight-4k.mp4
 ```
 
-The [32-second camera path](bin/downtown.dart) starts with eight seconds over the Hudson, then cuts to the original 24-second descent through the Financial District. The window loops. Try `--time=20` to see the traffic over Liberty Street. Headless rendering writes `.dart_tool/downtown.png`.
+The [40-second flight](bin/downtown.dart) is a single closed camera path with a fixed lens. It skims the Hudson, accelerates across a ferry wake, enters the marina, dives through the Financial District and circles back to the river. Try `--time=4` for the ferry or `--time=20` for Liberty Street. Headless rendering writes `.dart_tool/downtown.png`.
 
-The camera starts 4.2 m above a radial grid that follows the viewer. Eight Gerstner waves displace the grid in world space. Their slopes bend the skyline reflection and drive highlights, with shorter ripples fading out first as the camera climbs. Beyond the grid, water uses the same shading on a flat surface.
+The camera starts 2.5 m above mean water level. A radial mesh extends about a kilometre ahead. Eleven Gerstner waves and four localized wave groups displace it in world space. Individual crests run through a slower moving group and subside at its edge. Wind patches, shelter near the bank, crest compression and a moving ferry wake vary the surface. The hull and wake use the same motion function. The shader estimates the pixel footprint to fade finer ripples while retaining larger variations in the reflected skyline. This is a procedural approximation. There is no fluid solver.
 
 The window renders at 1920 × 1080 by default or 3840 × 2160 with `--4k`. The main and reflected views use the same resolution. The host fits the window to the screen while keeping the drawable resolution fixed. The optional upper-right overlay samples FPS and frame time from Metal drawable presentation timestamps. It updates roughly twice a second. GPU time measures the scene command buffer. The bars show recent FPS and the tile counter tracks resident detail pages.
 
 ### Measuring and replaying the flight
 
-Keep the window visible. Add `--preview` for a floating 384-point window that leaves the drawable size unchanged. Each profile warms up for two seconds and measures one full loop with display sync enabled. The JSON file contains separate river and city results, per-frame timestamps and overlay samples. A zero presentation timestamp is counted as unpresented. Reuse the release binary after the first launch to skip rebuilding.
+Keep the window visible. Add `--preview` for a floating 384-point window that leaves the drawable size unchanged. Each profile warms up for two seconds and measures one full loop with display sync enabled. The JSON file separates the first eight seconds on the river, 24 seconds through the city and the final eight seconds on the return. It includes per-frame timestamps and overlay samples. A zero presentation timestamp is counted as unpresented. Reuse the release binary after the first launch to skip rebuilding.
 
 ```sh
 dart run bin/main.dart --downtown --stats --preview --profile=build/1080.json
 build/Orrery.app/Contents/MacOS/Orrery --downtown --stats --preview --4k --profile=build/4k.json
 dart run tool/record_downtown.dart --replay=build/1080.json live-hd.mp4
+dart run tool/record_downtown.dart --master --smooth --replay=build/1080.json flight-stats.mp4
 dart run tool/record_downtown.dart --4k --replay=build/4k.json live-4k.mp4
 ```
 
-The recorder requires FFmpeg and a new output path. It uses libx264 at 1080p and VideoToolbox H.264 at 4K. A normal recording renders 1,920 frames at a fixed simulation step. With `--replay`, the recorder re-renders the sampled camera positions and holds them according to their presentation timestamps, quantized to 60 Hz. The overlay displays the original window measurements. Tile loading may differ during replay. The MP4 playback rate alone says nothing about live rendering speed.
+The recorder requires FFmpeg and a new output path. It uses libx264 for a compact 1080p file. Add `--master` for higher quality 1080p with VideoToolbox. A normal recording renders 2,400 frames at a fixed simulation step. With `--replay`, the recorder re-renders the sampled camera positions and holds them according to their presentation timestamps, quantized to 60 Hz. The overlay displays the original window measurements. Tile loading may differ with streaming enabled. The MP4 playback rate alone says nothing about live rendering speed.
 
-One Apple M1 Pro run per resolution on AC power, with `--preview --stats` and other builds running, gave the following results. Both runs rendered the reflection at full resolution and allowed up to three frames in flight. Frame times use intervals between presentations. GPU time is the mean Metal execution time.
+For a continuous camera take, `--smooth` with `--replay` renders all 2,400 camera positions on a fixed clock. The panel reads PROFILE and shows the measured performance at each point along the route. Playback omits live presentation stalls. Omit `--smooth` to see the actual cadence with a REPLAY panel instead.
+
+On an Apple M1 Pro on AC power, two full runs of this route at 1920 × 1080 with `--preview --stats` averaged 82.0 and 81.8 presented FPS. The second run measured 12.22 ms per frame on average, 20.83 ms at p95 and 9.20 ms of GPU time on average. Other builds were active. The longest presentation interval was 917 ms, so the mean alone overstates smoothness. Both runs loaded all 89 detail pages before measurement and evicted none.
+
+The following measurements are historical results from the [previous 32-second flight](https://github.com/hippolabs-org/zero_scene/commit/936fe06de4c35c7585b26510af04028698eef328) with streaming enabled. Both Apple M1 Pro runs used AC power and `--preview --stats` with other builds running. Frame times use intervals between presentations. GPU time is the mean Metal execution time.
 
 | Render size | Presented frames | Mean FPS | Hudson FPS | City FPS | Mean frame | p95 frame | GPU |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | 1920 × 1080 | 3,256 | 101.7 | 108.7 | 99.4 | 9.83 ms | 16.67 ms | 6.74 ms |
 | 3840 × 2160 | 1,958 | 61.1 | 75.8 | 56.2 | 16.36 ms | 25.00 ms | 15.21 ms |
 
-The converter triangulates 2,056 surveyed buildings and adds nine approximate newer towers. It packs 32-triangle clusters into 89 tiles, each 200 m across. One coarse representation stays resident. A Metal compute pass selects detail within 705 m of each tile center and writes distance feedback for tiles within 876 m. Dart uses the completed frame's feedback to load and decompress up to 48 nearby detail tiles. Each submission pins its page table's slots until GPU completion. Missing tiles keep their coarse representation. Frustum compaction and indexed indirect drawing cover the main and mirrored views.
+The converter triangulates 2,056 surveyed buildings and adds nine approximate newer towers. It packs 32-triangle clusters into 89 tiles, each 200 m across. The default flight loads all detailed tiles into one contiguous Metal buffer before rendering, keeping building shapes consistent throughout the flight. Frustum compaction and indexed indirect drawing cover the main and mirrored views.
+
+Use `--stream` to exercise the original two-level streaming path. A Metal compute pass selects detail within 705 m of each tile center and requests tiles within 876 m. Dart uses feedback to load and decompress up to 48 nearby tiles. Each submission pins its page table's slots until GPU completion. Missing tiles keep their coarse representation. The transition can visibly change silhouettes.
 
 The [material](bin/downtown_material.dart) samples five facade photographs by bay and floor. It varies trim, glazing, blind positions and the apparent depth of each window. Reflected rays march through a one-metre roof field and refine nearby hits against a cached wall plane before sampling the neighboring facade. This approximation can miss narrow features, overhangs and street objects. The river uses a separate planar pass.
 

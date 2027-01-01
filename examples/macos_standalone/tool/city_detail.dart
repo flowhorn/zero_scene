@@ -393,6 +393,7 @@ void buildDetail() {
       );
     }
   }
+  _promenade();
   File('${root.path}/ground.bin.gz').writeAsBytesSync(gzip.encode(_ground));
   File(
     '${root.path}/segments.bin.gz',

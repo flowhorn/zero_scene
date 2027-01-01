@@ -10,6 +10,8 @@ From the example directory, run `dart tool/build_manhattan.dart` to refresh from
 
 ## Downtown geometry
 
+The [harbor generator](../tool/harbor.dart) adds an original ferry, marina, sailboats, seawalls and landscaping. These are illustrative additions to the simplified shoreline.
+
 The [NYC 3-D Building Model](https://data.cityofnewyork.us/d/tnru-abg2) provides the building surfaces, via [GeoRocket's enhanced CityGML](https://github.com/georocket/new-york-city-model-enhanced). The survey dates from 2014. This visualization uses the mesh geometry and building identifiers. Nine approximate towers based on the separate footprint dataset fill newer construction sites. The streets and landscaping are illustrative.
 
 To regenerate `downtown/`, download [DA12, version 20v5](https://github.com/georocket/new-york-city-model-enhanced/releases/download/20v5/DA12_3D_Buildings_Merged.gml.zip) and run `dart tool/build_city_tiles.dart /path/to/DA12_3D_Buildings_Merged.gml.zip` from the example directory. This uses `unzip` and the checked-in `manhattan.json`. The archive SHA-256 is `fc6297e68241da4e46d7ee3a455ef01d31b89db38e59a152053189f28c3f1ba2`.

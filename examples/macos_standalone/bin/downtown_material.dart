@@ -1,6 +1,6 @@
 import 'waterfront.dart' show skyFunctions;
 
-const waterColumns = 288, waterRows = 240;
+const waterColumns = 320, waterRows = 304;
 const waterVertices = 6 * waterColumns * waterRows;
 
 const downtownMaterial =
@@ -92,9 +92,23 @@ float3 streetColor(float2 p,float width,constant Textures& t){
   }
   return mix(blacktop,float3(.614,.61,.565),paint)*ao;
 }
+float coast(float x){
+  return x<0 ? 423 : x<216 ? 258 : 377-max(0.0,x-550)*.20;
+}
 bool river(float2 p){
-  float coast=p.x<0 ? 423 : p.x<216 ? 258 : 377-max(0.0,p.x-550)*.28;
-  return p.y>coast || p.x>1250 || p.y< -1100;
+  return p.y>coast(p.x) || p.x>1250 || p.y< -1100;
+}
+// Feed the same hull transform into the wave mesh, bow spray and prop wash.
+// The two wave trains spread along the edges of a Kelvin wake.
+float3 wake(float2 q){
+  float aft=17.5-q.x, side=abs(q.y)-4.25;
+  float phase=side-.354*aft;
+  float width=2.2+.085*max(aft,0.);
+  float strength=smoothstep(-1.,8.,aft)*(1.-smoothstep(42.,228.,aft));
+  float ridge=strength*exp(-abs(phase)/width);
+  float trail=smoothstep(29.,43.,aft)*(1.-smoothstep(62.,275.,aft));
+  float wash=trail*exp(-abs(side)/(1.65+.043*max(aft,0.)));
+  return float3(phase,ridge,wash);
 }
 
 // World-space Gerstner waves with deep-water dispersion. The two
@@ -110,42 +124,106 @@ void wave(thread Swell& w,float2 xz,float2 dir,float length,float height,float p
   w.dx+=dir.x*delta;
   w.dz+=dir.y*delta;
 }
-struct Water {float4 clip [[position]];float3 p;float3 n;};
+// A set of waves travels at its group speed. The crests move through the
+// envelope at twice that speed and fade as they overtake the leading edge.
+void packet(thread Swell& w,float2 p,float2 dir,float length,float height,float2 center,
+            float2 radius,float time,float distance){
+  float k=2*pi/length;
+  float omega=sqrt(9.81*k);
+  float2 side=float2(-dir.y,dir.x);
+  float2 local=float2(dot(p-center,dir)-.5*omega/k*time,dot(p-center,side));
+  float2 q=local/radius;
+  float envelope=height*exp(-dot(q,q))*(1-smoothstep(12.*length,29.*length,distance));
+  float2 grad=-2.*(dir*q.x/radius.x+side*q.y/radius.y);
+  float phase=k*dot(p-center,dir)-omega*time;
+  float s=sin(phase), c=cos(phase);
+  float3 offset=envelope*float3(-.69*dir.x*s,c,-.69*dir.y*s);
+  float3 tangent=-k*envelope*float3(.69*dir.x*c,s,.69*dir.y*c);
+  w.p+=offset;
+  w.dx+=dir.x*tangent+grad.x*offset;
+  w.dz+=dir.y*tangent+grad.y*offset;
+}
+
+Swell riverSurface(float2 p,float time,float distance){
+  Swell w={float3(p.x,0,p.y),float3(1,0,0),float3(0,0,1)};
+  // Wind patches drift with the current. Vary short-wave energy across
+  // the channel while longer, crossing swells continue through the lulls.
+  float2 flow=p-float2(.71,.2)*time;
+  float gust=smoothstep(.22,.74,fbm(flow*float2(.008,.025)));
+  float shelter=smoothstep(0.,126.,p.y-coast(p.x));
+  float band=noise((p-float2(2.7,1.3)*time)*float2(.021,.036));
+  float energy=.14+1.31*smoothstep(.29,.83,band);
+  float chop=(.11+1.09*gust)*(.2+.8*shelter)*(.46+.62*energy);
+  wave(w,p,float2(.905,.425),41.6,.132,2.1,time,distance);
+  wave(w,p,float2(-.37,.929),33.8,.085,4.7,time,distance);
+  wave(w,p,float2(.73,.683),24.7,.14*energy,.17,time,distance);
+  wave(w,p,float2(.28,.96),16.7,.154*energy,.71,time,distance);
+  wave(w,p,float2(-.672,.741),16.1,.125*energy,3.7,time,distance);
+  wave(w,p,float2(.91,.414),13.3,.076*energy,2.1,time,distance);
+  wave(w,p,float2(-.8,.6),10.2,.15*chop,.3,time,distance);
+  wave(w,p,float2(.64,.768),5.72,.136*chop,2.4,time,distance);
+  wave(w,p,float2(-.24,.971),3.49,.094*chop,.14,time,distance);
+  wave(w,p,float2(-.932,.362),2.13,.053*chop,3.8,time,distance);
+  wave(w,p,float2(.881,.473),1.25,.029*chop,1.9,time,distance);
+  // Crossing sets of different lengths and lateral extent. Start the next
+  // set while the camera is inland. Background waves run continuously.
+  float localTime=time-flightDuration*floor((time+24.)/flightDuration);
+  packet(w,p,float2(.6,.8),12.8,.86,float2(584,804),float2(10,25),localTime,distance);
+  packet(w,p,float2(-.8,.6),8.6,.47,float2(560,790),float2(6,14),localTime,distance);
+  packet(w,p,float2(.94,.341),19.7,.73,float2(530,733),float2(21,31),localTime,distance);
+  packet(w,p,float2(.28,.96),9.2,.52,float2(413,588),float2(9,24),localTime,distance);
+  float2 boat=p-ferryCenter(time);
+  float3 trail=wake(boat);
+  float amp=trail.y*(1.-smoothstep(110.,370.,distance));
+  float phase=1.13*trail.x;
+  float h=.71*amp*(.76+.24*cos(.31*boat.x-.9*time));
+  w.p.y+=h*cos(phase);
+  w.dx.y-=.4*h*sin(phase);
+  w.dz.y-=1.13*sign(boat.y)*h*sin(phase);
+  return w;
+}
+struct Water {float4 clip [[position]];float3 p;float3 n;float fold;};
 vertex Water surfaceVertex(uint index [[vertex_id]],constant Frame& frame [[buffer(1)]]){
   float3 eye=frame.eyeTime.xyz;
-  // The detailed grid is needed only within sight of the waterfront.
-  if(eye.z< -215 && eye.z> -700 && eye.x<865)return {float4(2,2,2,1),eye,float3(0,1,0)};
   const uint2 offsets[6]={uint2(0,0),uint2(1,0),uint2(1,1),uint2(0,0),uint2(1,1),uint2(0,1)};
   uint cell=index/6;
   float2 grid=float2(uint2(cell%waterColumns,cell/waterColumns)+offsets[index%6])/float2(waterColumns,waterRows);
-  float distance=2.+425.*grid.y*grid.y*grid.y;
+  float distance=.7+1040.*pow(grid.y,3.8);
   float2 front=normalize(transpose(frame.vp)[3].xz);
   float angle=(grid.x-.5)*2.65;
   float2 dir=cos(angle)*front+sin(angle)*float2(-front.y,front.x);
-  float2 p=eye.xz+distance*dir;
-  Swell w={float3(p.x,0,p.y),float3(1,0,0),float3(0,0,1)};
-  float time=frame.eyeTime.w;
-  wave(w,p,float2(.28,.96),16.7,.26,.71,time,distance);
-  wave(w,p,float2(-.672,.741),16.1,.145,3.7,time,distance);
-  wave(w,p,float2(.91,.414),13.3,.102,2.1,time,distance);
-  wave(w,p,float2(-.8,.6),10.2,.19,.3,time,distance);
-  wave(w,p,float2(.64,.768),5.72,.121,2.4,time,distance);
-  wave(w,p,float2(-.24,.971),3.49,.082,.14,time,distance);
-  wave(w,p,float2(-.932,.362),2.13,.052,3.8,time,distance);
-  wave(w,p,float2(.881,.473),1.25,.029,1.9,time,distance);
-  return {frame.vp*float4(w.p,1),w.p,normalize(cross(w.dz,w.dx))};
+  Swell w=riverSurface(eye.xz+distance*dir,frame.eyeTime.w,distance);
+  float3 area=cross(w.dz,w.dx);
+  return {frame.vp*float4(w.p,1),w.p,normalize(area),1.-area.y};
 }
 
-float3 waterLight(float3 p,float3 n,float2 uv,constant Frame& frame,
+float3 waterLight(float3 p,float3 n,float fold,float2 uv,constant Frame& frame,
                    texture2d<float> reflection,constant Textures& t){
   float3 v=frame.eyeTime.xyz-p;
   float d=length(v);
   v/=d;
   float time=frame.eyeTime.w;
-  float2 w=p.xz*float2(1.48,3.43);
-  float a=fbm(w+time*float2(.7,1.36)),b=fbm(w.yx*1.7-time*1.21);
-  float small=1.-smoothstep(20.,250.,d);
-  n=normalize(n+float3(a-.5,0,b-.5)*(.065+.32*small));
+  float2 flow=p.xz-float2(.71,.2)*time;
+  float gust=smoothstep(.22,.74,fbm(flow*float2(.008,.025)));
+  float2 drift=flow+float2(2.4,1.1)*noise(flow*.072);
+  float2 w=float2(.87*drift.x+.5*drift.y,.87*drift.y-.5*drift.x);
+  float3 trail=wake(p.xz-ferryCenter(time));
+  // Move unresolved waves into the reflected normal as the grid recedes.
+  // Filter subpixel ripples at grazing angles to avoid a sparkling horizon.
+  float footprint=d*.001/max(.065,abs(v.y));
+  float micro=1.-smoothstep(.055,.43,footprint);
+  float chop=1.-smoothstep(.62,4.,footprint);
+  float a=fbm(w*float2(1.1,3.7)+time*float2(.42,.91));
+  float b=fbm(w.yx*float2(3.2,1.6)-time*.7);
+  float2 ripples=float2(noise(w*float2(5.1,16.3)+time*2.3),
+                       noise(w.yx*float2(14.2,4.7)-time*1.7))-.5;
+  float2 capillary=float2(a-.5,b-.5)*micro+.52*ripples*(1.-smoothstep(.012,.087,footprint));
+  float2 rough=float2(noise(w*float2(.38,1.22)+time*.58),
+                      noise(w.yx*float2(.79,.31)-time*.37))-.5;
+  float2 swell=float2(noise(w*float2(.058,.17)+time*.18),
+                      noise(w.yx*float2(.124,.041)-time*.26))-.5;
+  float2 slopeDetail=(.39*capillary+.26*rough*chop+.14*swell)*(.41+.97*gust+trail.z);
+  n=normalize(n+float3(slopeDetail.x,0,slopeDetail.y));
   float3 r=reflect(-v,n);
   float grazing=saturate(dot(v,n));
   float fresnel=.065+.875*pow(1.-grazing,4.2);
@@ -157,21 +235,29 @@ float3 waterLight(float3 p,float3 n,float2 uv,constant Frame& frame,
   float3 sky=film(radiance(float3(r.x,abs(r.y),r.z),t));
   float3 towers=reflection.sample(bilinear,reflected,level(0)).rgb;
   float3 env=mix(towers,sky,smoothstep(.22,.53,r.y));
-  float crest=smoothstep(.05,.58,p.y);
-  float3 body=mix(float3(.024,.108,.132),float3(.095,.308,.32),crest);
-  body*=.65+.65*saturate(dot(n,sun));
+  float crest=smoothstep(.09,.79,p.y);
+  float3 body=mix(float3(.045,.127,.144),float3(.123,.223,.201),fbm(flow*.009));
+  body*=.45+.84*saturate(dot(n,sun));
+  body+=float3(.046,.18,.164)*crest*(.35+.65*saturate(dot(-v,sun)));
+  fresnel*=.8+.2*smoothstep(-.4,.15,p.y);
   float3 result=mix(body,env,fresnel);
   float shine=saturate(dot(r,sun));
   result+=float3(1.,.839,.611)*(.42*pow(shine,104.)+2.6*pow(shine,1200.));
-  float foam=crest*smoothstep(.54,.84,(a+b)*.5)*small;
-  result=mix(result,float3(.82,.88,.86),foam*.53);
+  float churn=fbm(drift*float2(.55,1.5)-time*.34);
+  float foam=smoothstep(.16,.42,fold)*(.24+.94*crest);
+  float spray=1.35*trail.y+1.32*trail.z;
+  foam+=spray*(.19+1.25*churn);
+  foam+=.62*(1.-smoothstep(.4,3.2,p.z-coast(p.x)))*chop;
+  float bubbles=mix(.5,.43*a+.57*churn+.27*ripples.x*micro,chop);
+  float froth=smoothstep(.44,.77,bubbles+.23*foam);
+  result=mix(result,float3(.87,.91,.9),saturate(foam*froth)*(.61+.36*bubbles));
   return mix(result,sky,smoothstep(1080.,3200.,d));
 }
 fragment float4 surfaceFragment(Water in [[stage_in]],constant Frame& frame [[buffer(1)]],
     texture2d<float> reflection [[texture(0)]],constant Textures& t [[buffer(2)]]){
   if(!river(in.p.xz))discard_fragment();
   float2 uv=in.clip.xy/float2(reflection.get_width(),reflection.get_height());
-  return float4(waterLight(in.p,in.n,uv,frame,reflection,t),1);
+  return float4(waterLight(in.p,in.n,in.fold,uv,frame,reflection,t),1);
 }
 fragment float4 mirrorFragment(Background in [[stage_in]],constant Frame& frame [[buffer(1)]],
     constant Textures& t [[buffer(2)]]){
@@ -185,7 +271,7 @@ fragment float4 backgroundFragment(Background in [[stage_in]],constant Frame& fr
   float dist=-frame.eyeTime.y/r.y;
   float2 p=frame.eyeTime.xz+r.xz*dist;
   if(river(p)){
-    return float4(waterLight(float3(p.x,0,p.y),float3(0,1,0),float2(in.uv.x,1-in.uv.y),frame,reflection,t),1);
+    return float4(waterLight(float3(p.x,0,p.y),float3(0,1,0),0,float2(in.uv.x,1-in.uv.y),frame,reflection,t),1);
   }
   float3 asphalt=streetColor(p,dist*.00042,t);
   float2 slab=abs(fract(p*.435)-.5);
@@ -367,6 +453,7 @@ fragment float4 meshFragment(Surface in [[stage_in]],constant Frame& frame [[buf
       float3 r=reflect(-v,n);
       float3 env=radiance(r,t);
       if(family==7u)env=bounce(o,r,env,d,t);
+      if(family==7u && ((in.id&240u)>>4)==ferryPath)env*=.2;
       lit+=env*((family==7u?.24:.036)+.32*pow(1-ndv,4.));
       lit+=float3(1,.86,.61)*pow(saturate(dot(r,sun)),98.)*visibility;
       lit*=.48+.52*smoothstep(.1,.83,p.y);

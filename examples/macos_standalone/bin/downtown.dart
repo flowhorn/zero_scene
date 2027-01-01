@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show sin, cos;
 import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
@@ -12,90 +13,81 @@ import 'downtown_stats.dart';
 import 'meshlet_city.dart' show decodeSky;
 import 'traffic.dart';
 
-const riverSeconds = 8;
-const flightSeconds = riverSeconds + 24;
+export 'traffic.dart' show flightSeconds, riverSeconds;
+
 const downtownWidth = 1920, downtownHeight = 1080;
 
-// Metres south, above sea level, west. The extra controls at each end
-// continue the camera's velocity through the first and last shot.
-final _route = [
-  Vector3(957, 238, -679),
-  Vector3(850, 204, -630),
-  Vector3(760, 178, -600),
-  Vector3(680, 150, -566),
-  Vector3(600, 148, -554),
-  Vector3(520, 122, -545),
-  Vector3(476, 128, -498),
-  Vector3(446, 122, -444),
-  Vector3(379, 89, -442),
-  Vector3(358, 47, -365),
-  Vector3(340, 28, -290),
-  Vector3(304, 32, -236),
-  Vector3(219, 55, -254),
-  Vector3(125, 78, -259),
-  Vector3(82, 116, -204),
-  Vector3(75, 162, -125),
-  Vector3(59, 195, -44),
-  Vector3(49, 222, 42),
-  Vector3(-3, 252, 100),
-  Vector3(-58, 270, 173),
-  Vector3(-150, 280, 182),
+// One closed Catmull-Rom spline. Position is south, altitude, west in metres.
+// Yaw and pitch (degrees) let the camera look through a bend before entering
+// it, and track the skyline while flying back out over the Hudson.
+final _route = <(Vector3, double, double)>[
+  (Vector3(600, 2.5, 820), -33, 1),
+  (Vector3(580, 2.7, 800), -34, 1),
+  (Vector3(507, 4.7, 730), -29, -1),
+  (Vector3(389, 8, 602), -30, -1),
+  (Vector3(258, 22, 455), -27, 1),
+  (Vector3(208, 45, 324), -22, 2),
+  (Vector3(184, 86, 201), -19, 3),
+  (Vector3(119, 86, 82), -8, 6),
+  (Vector3(77, 54, -38), 0, 0),
+  (Vector3(73, 67, -153), 24, -4),
+  (Vector3(125, 78, -259), 72, -14),
+  (Vector3(219, 55, -254), 94, -13),
+  (Vector3(304, 32, -236), 53, -5),
+  (Vector3(340, 28, -290), 14, 3),
+  (Vector3(358, 47, -365), 20, 10),
+  (Vector3(379, 89, -442), 71, 9),
+  (Vector3(446, 158, -444), 99, 1),
+  (Vector3(520, 230, -356), 68, -11),
+  (Vector3(652, 251, -244), 11, -16),
+  (Vector3(792, 244, -75), -54, -16),
+  (Vector3(885, 218, 122), -83, -12),
+  (Vector3(914, 146, 340), -71, -9),
+  (Vector3(860, 74, 560), -56, -6),
+  (Vector3(751, 27, 734), -43, -4),
+  (Vector3(645, 6.8, 805), -36, -3),
 ];
 
-Vector3 _position(double t) {
-  final i = t.floor() + 1;
-  final a = _route[i - 1], b = _route[i], c = _route[i + 1], d = _route[i + 2];
-  final f = t - t.floor();
-  return b +
-      ((c - a) +
-              ((a * 2 - b * 5 + c * 4 - d) + (b * 3 - a - c * 3 + d) * f) * f) *
-          (f * .5);
-}
-
 MeshletCamera downtownCamera(double seconds) {
-  final time = seconds % flightSeconds;
-  if (time < riverSeconds) {
-    final u = time / riverSeconds;
-    // Let the swell pass under the lens before accelerating into the climb.
-    final travel = u * (.035 + .965 * u * u);
-    final eye = Vector3(
-      696 - 407 * travel,
-      4.2 + 96 * u * u * u,
-      1280 - 618 * travel,
-    );
-    final target = Vector3(222 - 175 * travel, 6 + 161 * u * u, -40);
-    final vp = makePerspectiveMatrix(.79, 16 / 9, .7, 4500)
-      ..multiply(makeViewMatrix(eye, target, Vector3(0, 1, 0)));
-    return MeshletCamera(
-      viewProjection: vp,
-      eye: eye,
-      seconds: time - riverSeconds,
-    );
-  }
-  final t = (time - riverSeconds) / 1.5;
-  final eye = _position(t);
-  // Blend near and far targets to anticipate the narrow turns. Pan back
-  // toward the skyline while passing the World Trade Center.
-  final look = (_position(t + .55) + _position(t + 1.6)) * .5 - eye;
-  final pan = ((t - 14.4) / 1.6).clamp(0.0, 1.0);
-  final blend = pan * pan * (3 - 2 * pan);
-  look.x += (-90 - look.x) * blend;
-  look.z += (-27 - look.z) * blend;
-  final tangent = (_position(t + .1) - eye).normalized();
-  final turn = tangent.cross(look.normalized()).y;
-  look.y = look.y * .45 - 9 + blend * 6;
-  final up =
-      Vector3(0, 1, 0) + Vector3(-tangent.z, 0, tangent.x) * (turn * .15);
+  final clock = seconds % flightSeconds * _route.length / flightSeconds;
+  // Ease down to skimming speed at the loop seam, then surge across the
+  // wake. The correction and its first two derivatives vanish at both ends.
+  final phase = clock > _route.length / 2 ? clock - _route.length : clock;
+  final ramp = (1 - phase * phase / 16).clamp(0.0, 1.0);
+  final t = clock - .82 * phase * ramp * ramp * ramp;
+  final i = t.floor(), u = t - i;
+  final a = _route[(i - 1) % _route.length];
+  final b = _route[i % _route.length];
+  final c = _route[(i + 1) % _route.length];
+  final d = _route[(i + 2) % _route.length];
+  final wa = -.5 * u * (1 - u) * (1 - u);
+  final wb = 1 - u * u * (2.5 - 1.5 * u);
+  final wc = u * (.5 + u * (2 - 1.5 * u));
+  final wd = -.5 * u * u * (1 - u);
+  final eye = a.$1 * wa + b.$1 * wb + c.$1 * wc + d.$1 * wd;
+  final yaw = radians(a.$2 * wa + b.$2 * wb + c.$2 * wc + d.$2 * wd);
+  final pitch = radians(a.$3 * wa + b.$3 * wb + c.$3 * wc + d.$3 * wd);
+  final look = Vector3(
+    sin(yaw) * cos(pitch),
+    sin(pitch),
+    -cos(yaw) * cos(pitch),
+  );
+  final yawRate =
+      (b.$2 - a.$2) * (.5 - 2 * u + 1.5 * u * u) +
+      (c.$2 - b.$2) * (.5 + 3 * u - 3 * u * u) +
+      (d.$2 - c.$2) * (1.5 * u * u - u);
+  final bank = radians(yawRate * .094);
+  final up = Vector3(sin(bank) * cos(yaw), cos(bank), sin(bank) * sin(yaw));
   final vp = makePerspectiveMatrix(
     .98,
     downtownWidth / downtownHeight,
-    .7,
+    .5,
     4500,
   )..multiply(makeViewMatrix(eye, eye + look, up));
   return MeshletCamera(
     viewProjection: vp,
     eye: eye,
-    seconds: time - riverSeconds,
+    seconds: seconds - riverSeconds,
   );
 }
 
@@ -109,6 +101,7 @@ class Downtown {
     MetalBackend backend, {
     int width = downtownWidth,
     int height = downtownHeight,
+    bool stream = false,
   }) async {
     if (width * 9 != height * 16) {
       throw ArgumentError('The flight camera requires a 16:9 target');
@@ -132,6 +125,7 @@ class Downtown {
       pageSizes: [for (final tile in index['tiles'] as List) tile[3] as int],
       readPage: (id) => inflate('downtown/$id.bin'),
       triangles: index['batch'] as int,
+      pinDetail: !stream,
     );
     final ctx = backend.context;
     final sky =
@@ -216,7 +210,14 @@ class Downtown {
       materialSource: downtownMaterial,
       materialTextures: textures,
     );
-    return Downtown._(backend, textures, renderer);
+    final city = Downtown._(backend, textures, renderer);
+    try {
+      await renderer.waitForPages();
+      return city;
+    } catch (_) {
+      city.dispose();
+      rethrow;
+    }
   }
 
   Future<void> warmUp(gpu.Texture color, MeshletCamera camera) async {
@@ -237,7 +238,12 @@ Future<void> runDowntown(MetalBackend backend, List<String> args) async {
   final uhd = args.contains('--4k');
   final width = uhd ? 3840 : downtownWidth,
       height = uhd ? 2160 : downtownHeight;
-  final city = await Downtown.load(backend, width: width, height: height);
+  final city = await Downtown.load(
+    backend,
+    width: width,
+    height: height,
+    stream: args.contains('--stream'),
+  );
   final renderer = city.renderer;
   String? option(String key) =>
       args.where((a) => a.startsWith('--$key=')).firstOrNull?.split('=').last;
@@ -313,7 +319,9 @@ Future<void> runDowntown(MetalBackend backend, List<String> args) async {
           height,
           warm.inMicroseconds,
           warm.inMicroseconds + riverSeconds * 1000000,
+          warm.inMicroseconds + (flightSeconds - riverSeconds) * 1000000,
           warm.inMicroseconds + flightSeconds * 1000000,
+          stream: args.contains('--stream'),
         );
       }
     }

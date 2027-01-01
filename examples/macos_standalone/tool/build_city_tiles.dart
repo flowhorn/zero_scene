@@ -9,6 +9,7 @@ import 'package:vector_math/vector_math.dart' show Vector3;
 import '../bin/traffic.dart';
 
 part 'city_detail.dart';
+part 'harbor.dart';
 
 const tile = 200, batch = 32, stride = 12;
 final root = Directory('assets/downtown');
@@ -62,6 +63,10 @@ class Soup {
     }
     bytes.add(out);
     if (route > 0) {
+      if (route == ferryRoute) {
+        lo.y -= .8;
+        hi.y += .8;
+      }
       final motion = trafficMotion[route - 1];
       lo.x += math.min(0.0, motion.$1);
       hi.x += math.max(0.0, motion.$1);
@@ -328,6 +333,7 @@ Future<void> main(List<String> args) async {
   }
   root.createSync(recursive: true);
   buildDetail();
+  buildHarbor();
   final manifest = <List<int>>[], bounds = <double>[];
   final base = BytesBuilder(copy: false);
   var maxPage = 0;

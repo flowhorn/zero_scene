@@ -84,8 +84,10 @@ class DisplayStats {
     int height,
     int warmup,
     int riverEnd,
-    int end,
-  ) {
+    int returnStart,
+    int end, {
+    required bool stream,
+  }) {
     final visible = frames.where((f) => f.sceneUs >= warmup && f.sceneUs < end);
     if (visible.length < 2 ||
         visible.first.sceneUs > warmup + 500000 ||
@@ -97,12 +99,14 @@ class DisplayStats {
     final summaryBySegment = {
       'all': summary(warmup, end),
       'water': summary(warmup, riverEnd),
-      'city': summary(riverEnd, end),
+      'city': summary(riverEnd, returnStart),
+      'return': summary(returnStart, end),
     };
     final data = {
       'device': device,
       'width': width,
       'height': height,
+      'stream': stream,
       'summary': summaryBySegment,
       'unpresented': dropped,
       'durationUs': end - warmup,
@@ -119,18 +123,24 @@ class DisplayStats {
   }
 }
 
+enum FlightMode { live, replay, profile }
+
 /// One translucent texture, redrawn only when a new sample is available.
 class FlightOverlay {
-  FlightOverlay(this.backend, this.width, this.height, {this.replay = false})
-    : texture = backend.context.createTexture(
-        .devicePrivate,
-        560,
-        270,
-        enableRenderTargetUsage: false,
-      );
+  FlightOverlay(
+    this.backend,
+    this.width,
+    this.height, {
+    this.mode = FlightMode.live,
+  }) : texture = backend.context.createTexture(
+         .devicePrivate,
+         560,
+         270,
+         enableRenderTargetUsage: false,
+       );
   final MetalBackend backend;
   final int width, height;
-  final bool replay;
+  final FlightMode mode;
   final gpu.Texture texture;
   int? _previous;
   final _white = img.ColorRgba8(244, 249, 255, 255),
@@ -176,7 +186,7 @@ class FlightOverlay {
         ? '--'
         : latest[index].toStringAsFixed(1);
     img.fillCircle(panel, x: 33, y: 33, radius: 6, color: _mint);
-    text(replay ? 'METAL  /  REPLAY' : 'METAL  /  LIVE', 52, 17, color: _mint);
+    text('METAL  /  ${mode.name.toUpperCase()}', 52, 17, color: _mint);
     text('$width x $height', 532, 17, right: true, color: _muted);
     text('${value(1)} FPS', 25, 58, big: true);
     text('${value(2)} ms', 532, 68, right: true);

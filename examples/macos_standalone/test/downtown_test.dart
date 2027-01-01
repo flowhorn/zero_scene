@@ -23,6 +23,13 @@ void main() {
     const width = 320, height = 180;
     final scene = await Downtown.load(backend, width: width, height: height);
     addTearDown(scene.dispose);
+    final size =
+        (jsonDecode(
+                  File('assets/downtown/index.json').readAsStringSync(),
+                )['tiles']
+                as List)
+            .length;
+    expect(scene.renderer.residentPages, size);
     final target = backend.context.createTexture(.devicePrivate, width, height);
     addTearDown(() => backend.host.releaseTexture(target));
     final camera = downtownCamera(0);
@@ -49,6 +56,9 @@ void main() {
       if ((before[i + 1] - after[i + 1]).abs() > 8) changed++;
     }
     expect(changed, greaterThan(width * 45 ~/ 4));
+    await scene.renderer.draw(target, downtownCamera(21));
+    expect(scene.renderer.pageUploads, size);
+    expect(scene.renderer.pageEvictions, 0);
   }, timeout: const Timeout(Duration(minutes: 2)));
 
   test(
@@ -70,10 +80,30 @@ void main() {
     },
   );
 
-  test('river introduction preserves the traffic clock and flight loop', () {
-    expect(downtownCamera(0).eye.z, greaterThan(downtownCamera(7.99).eye.z));
-    expect(downtownCamera(riverSeconds + 12.0).seconds, 12);
-    expect(downtownCamera(flightSeconds.toDouble()).eye, downtownCamera(0).eye);
+  test('the camera and lens stay continuous through the entire loop', () {
+    var previous = downtownCamera(0);
+    final start = previous;
+    double peak = 0;
+    for (int i = 1; i <= 60 * flightSeconds; i++) {
+      final camera = downtownCamera(i / 60);
+      final speed = (camera.eye - previous.eye).length * 60;
+      if (speed > peak) peak = speed;
+      expect(speed, lessThan(220), reason: 'cut at frame $i');
+      for (final row in [0, 1, 3]) {
+        final a = previous.viewProjection.getRow(row).xyz;
+        final b = camera.viewProjection.getRow(row).xyz;
+        expect(
+          (a - b).length,
+          lessThan(.04),
+          reason: 'lens or rotation jump at frame $i',
+        );
+      }
+      expect(camera.seconds - previous.seconds, closeTo(1 / 60, 1e-8));
+      previous = camera;
+    }
+    expect(peak, greaterThan(140));
+    expect(previous.eye, start.eye);
+    expect(previous.viewProjection, start.viewProjection);
   });
   Uint8List asset(String name) => Uint8List.fromList(
     gzip.decode(File('assets/downtown/$name.bin.gz').readAsBytesSync()),
@@ -159,15 +189,12 @@ void main() {
     expect(heights.length, 2048 * 2048);
     for (int frame = 0; frame < 60 * flightSeconds; frame++) {
       final eye = downtownCamera(frame / 60).eye;
-      if (frame < riverSeconds * 60) {
-        expect(eye.z, greaterThan(425));
-        continue;
-      }
+      expect(eye.y, greaterThan(2));
       for (int dx = -5; dx <= 5; dx++) {
         for (int dz = -5; dz <= 5; dz++) {
           final i =
               (1024 + eye.z.floor() + dz) * 2048 + 1024 + eye.x.floor() + dx;
-          if (heights[i] * 2 + 4 >= eye.y) {
+          if (heights[i] != 0 && heights[i] * 2 + 4 >= eye.y) {
             fail('Obstacle near $eye at frame $frame');
           }
         }
@@ -179,8 +206,10 @@ void main() {
   // frustum covers both so that only LOD selection affects the visible IDs.
   MetalMeshletPages pages({
     int offset = 0,
+    bool pinDetail = false,
     required Future<Uint8List> Function(int) read,
   }) => MetalMeshletPages(
+    pinDetail: pinDetail,
     bounds: Float32List.fromList([
       0,
       0,
@@ -227,6 +256,43 @@ void main() {
       throwsArgumentError,
     );
   });
+
+  test(
+    'pinned detail uses fixed offsets and never switches to coarse geometry',
+    () async {
+      final reads = <int>[];
+      final data = pages(
+        pinDetail: true,
+        read: (id) async {
+          reads.add(id);
+          return Uint8List(36);
+        },
+      );
+      final renderer = MetalMeshletRenderer(
+        backend,
+        data.scene,
+        width: 32,
+        height: 32,
+        pages: data,
+      );
+      addTearDown(renderer.dispose);
+      final target = backend.context.createTexture(.devicePrivate, 32, 32);
+      addTearDown(() => backend.host.releaseTexture(target));
+      for (final x in [0.0, 1300.0, 0.0]) {
+        await renderer.draw(
+          target,
+          MeshletCamera(
+            viewProjection: Matrix4.identity(),
+            eye: Vector3(x, 0, 1),
+            seconds: 0,
+          ),
+          inspect: (groups) => expect(groups.single, unorderedEquals([1, 3])),
+        );
+      }
+      expect(reads, [0, 1]);
+      expect(renderer.pageEvictions, 0);
+    },
+  );
 
   test(
     'GPU requests change LOD, evict and fall back on missing geometry',

@@ -35,12 +35,16 @@ kernel void animateScene(constant SceneTable& scene [[buffer(0)]],
 #ifdef PAGED_GEOMETRY
   float4 tile=scene.attributes[i];
   uint id=uint(abs(tile.z))-1;
+#ifdef PIN_DETAIL
+  float offset=tile.z>0 ? tile.w+float(pages[id]) : -1.0f;
+#else
   float d=distance(tile.xy,frame.eyeTime.xz);
   int slot=pages[id];
   bool fine=d<705 && slot>=0;
   // Both representations share a tile center, so they always agree on LOD.
   atomic_store_explicit(&feedback[id],d<876 ? uint(d*100) : 0xffffffffu,memory_order_relaxed);
   float offset=(fine==(tile.z>0))?tile.w+(fine?float(slot):0.0f):-1.0f;
+#endif
   out[i]={item.origin,float4(1,0,item.origin.w,offset)};
 #else
   float4 p=item.parameters;

@@ -9,16 +9,24 @@ import '../bin/downtown_stats.dart';
 // Offline capture of the same renderer, with a fixed clock for playback.
 Future<void> main(List<String> args) async {
   final uhd = args.contains('--4k');
+  final master = args.contains('--master');
+  final smooth = args.contains('--smooth');
   final profile = args
       .where((a) => a.startsWith('--replay='))
       .firstOrNull
       ?.substring(9);
   args = args
-      .where((arg) => arg != '--4k' && !arg.startsWith('--replay='))
+      .where(
+        (arg) =>
+            arg != '--4k' &&
+            arg != '--master' &&
+            arg != '--smooth' &&
+            !arg.startsWith('--replay='),
+      )
       .toList();
-  if (args.isEmpty || args.length > 3) {
+  if (args.isEmpty || args.length > 3 || (smooth && profile == null)) {
     throw ArgumentError(
-      'Expected [--4k] [--replay=stats.json] output.mp4 [frames] [seconds per frame]',
+      'Expected [--4k] [--master] [--replay=stats.json [--smooth]] output.mp4 [frames] [seconds per frame]',
     );
   }
   final width = uhd ? 3840 : downtownWidth,
@@ -36,8 +44,10 @@ Future<void> main(List<String> args) async {
   await gpu.initializeGpuBackend();
   final samples = <List<num>>[];
   final frames = <List<num?>>[];
+  bool stream = false;
   if (profile != null) {
     final data = jsonDecode(await File(profile).readAsString());
+    stream = data['stream'] == true;
     if (data['width'] != width ||
         data['height'] != height ||
         data['durationUs'] != flightSeconds * 1000000 ||
@@ -48,18 +58,30 @@ Future<void> main(List<String> args) async {
       samples.add((row as List).cast<num>());
     }
     if (samples.isEmpty) throw FormatException('No live presentation samples');
-    for (final row in data['frames'] as List) {
-      if (row[0] >= 0 && row[0] < flightSeconds * 1000000) {
-        frames.add((row as List).cast<num?>());
+    if (!smooth) {
+      for (final row in data['frames'] as List) {
+        if (row[0] >= 0 && row[0] < flightSeconds * 1000000) {
+          frames.add((row as List).cast<num?>());
+        }
       }
+      frames.sort((a, b) => a[1]!.compareTo(b[1]!));
+      if (frames.length < 2) throw FormatException('No presented frames');
     }
-    frames.sort((a, b) => a[1]!.compareTo(b[1]!));
-    if (frames.length < 2) throw FormatException('No presented frames');
   }
   final hud = profile == null
       ? null
-      : FlightOverlay(backend, width, height, replay: true);
-  final city = await Downtown.load(backend, width: width, height: height);
+      : FlightOverlay(
+          backend,
+          width,
+          height,
+          mode: smooth ? .profile : .replay,
+        );
+  final city = await Downtown.load(
+    backend,
+    width: width,
+    height: height,
+    stream: stream,
+  );
   final renderer = city.renderer;
   final color = backend.context.createTexture(.devicePrivate, width, height);
   try {
@@ -88,10 +110,10 @@ Future<void> main(List<String> args) async {
       '-color_primaries',
       'bt709',
       '-c:v',
-      if (uhd) ...[
+      if (uhd || master) ...[
         'h264_videotoolbox',
         '-b:v',
-        '55M',
+        uhd ? '55M' : '28M',
       ] else ...[
         'libx264',
         '-preset',
@@ -99,9 +121,9 @@ Future<void> main(List<String> args) async {
         '-threads',
         '6',
         '-b:v',
-        '4600k',
+        '3600k',
         '-maxrate',
-        '4800k',
+        '3780k',
         '-bufsize',
         '7500k',
       ],

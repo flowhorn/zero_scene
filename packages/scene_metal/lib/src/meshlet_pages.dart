@@ -13,6 +13,7 @@ final class MetalMeshletPages {
     required this.readPage,
     required this.triangles,
     this.capacity = 48,
+    this.pinDetail = false,
   }) : pageSizes = List.unmodifiable(pageSizes) {
     final vertices = triangles * 3;
     if (capacity < 1 ||
@@ -74,6 +75,10 @@ final class MetalMeshletPages {
   final Uint8List base;
   final List<int> pageSizes;
   final int triangles, capacity;
+
+  /// Pack all detail pages contiguously and keep a stable silhouette at any
+  /// distance. Call waitForPages before timing the first frame in this mode.
+  final bool pinDetail;
   final Future<Uint8List> Function(int id) readPage;
   late final MeshletScene scene;
 }
@@ -81,13 +86,17 @@ final class MetalMeshletPages {
 final class _PagePool {
   _PagePool(this.source, MetalMeshletRenderer renderer) {
     stride = source.pageSizes.reduce(math.max);
-    final bytes = source.base.length + source.capacity * stride;
+    final bytes = source.pinDetail
+        ? source.pageSizes.reduce((a, b) => a + b)
+        : source.base.length + source.capacity * stride;
     if (bytes > renderer._device.maxBufferLength || bytes ~/ 12 >= 1 << 24) {
       throw ArgumentError('Geometry exceeds the page address range');
     }
     vertices = _Buffer(renderer._device, .hostVisible, bytes);
     renderer._buffers.add(vertices);
-    vertices.overwrite(ByteData.sublistView(source.base));
+    if (!source.pinDetail) {
+      vertices.overwrite(ByteData.sublistView(source.base));
+    }
   }
   final MetalMeshletPages source;
   late final _Buffer vertices;
@@ -99,10 +108,39 @@ final class _PagePool {
   final _failed = <int>{};
   int uploads = 0, evictions = 0, serial = 0, latest = 0;
   int get count => source.pageSizes.length;
+  Int32List? _fixed;
+  Future<void>? _preload;
+  bool get needsPreload => source.pinDetail && _fixed == null;
+
+  Future<void> _pack() async {
+    final offsets = Int32List(count);
+    int byteOffset = 0;
+    for (int id = 0; id < count; id++) {
+      final page = await source.readPage(id);
+      if (page.length != source.pageSizes[id]) {
+        throw FormatException('Truncated tile $id');
+      }
+      offsets[id] = byteOffset ~/ 12;
+      vertices.overwrite(
+        ByteData.sublistView(page),
+        destinationOffsetInBytes: byteOffset,
+      );
+      byteOffset += page.length;
+      uploads++;
+    }
+    _fixed = offsets;
+  }
 
   // Per-frame page tables ensure that an evicted slot is never overwritten
   // while an older command buffer can still address it.
   void capture(_ClusterFrame frame) {
+    if (_fixed case final offsets?) {
+      if (frame.serial == 0) {
+        frame.pageTable!.overwrite(ByteData.sublistView(offsets));
+        frame.serial = ++serial;
+      }
+      return;
+    }
     frame.serial = ++serial;
     final table = Int32List(count)..fillRange(0, count, -1);
     _slots.forEach((id, slot) {
@@ -135,9 +173,16 @@ final class _PagePool {
     }
   }
 
-  Future<void> settle() async => Future.wait(_loading.values.toList());
+  Future<void> settle() async {
+    if (source.pinDetail) {
+      await (_preload ??= _pack());
+    } else {
+      await Future.wait(_loading.values.toList());
+    }
+  }
 
   void update(_ClusterFrame frame) {
+    if (source.pinDetail) return;
     if (frame.serial < latest) return;
     latest = frame.serial;
     final distance = Uint32List.sublistView(frame.feedback!._map());
