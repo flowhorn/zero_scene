@@ -49,7 +49,13 @@ extern "C" void *SceneMetalOpenWindow(void *device, int width, int height,
   SceneApplication *host = (SceneApplication *)NSApp.delegate;
   if (closed || host.window)
     return nullptr;
-  NSRect rect = NSMakeRect(0, 0, width * .75, height * .75);
+  NSRect screen = NSScreen.mainScreen.visibleFrame;
+  bool preview = [NSProcessInfo.processInfo.arguments containsObject:@"--preview"];
+  CGFloat scale = MIN(.75, MIN(screen.size.width * .9 / width,
+                               screen.size.height * .9 / height));
+  if (preview)
+    scale = MIN(scale, 384. / width);
+  NSRect rect = NSMakeRect(0, 0, width * scale, height * scale);
   NSWindow *window = [[NSWindow alloc]
       initWithContentRect:rect
                 styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
@@ -71,9 +77,19 @@ extern "C" void *SceneMetalOpenWindow(void *device, int width, int height,
   layer.drawableSize = CGSizeMake(width, height);
   host.window = window;
   host.metalLayer = layer;
-  [window center];
-  [window makeKeyAndOrderFront:nil];
-  [NSApp activateIgnoringOtherApps:YES];
+  if (preview) {
+    // Keep a small benchmark visible without taking keyboard focus.
+    window.level = NSFloatingWindowLevel;
+    window.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
+                                NSWindowCollectionBehaviorFullScreenAuxiliary;
+    [window setFrameOrigin:NSMakePoint(NSMaxX(screen) - rect.size.width - 16,
+                                       NSMinY(screen) + 16)];
+    [window orderFrontRegardless];
+  } else {
+    [window center];
+    [window makeKeyAndOrderFront:nil];
+    [NSApp activateIgnoringOtherApps:YES];
+  }
   return (__bridge void *)layer;
 }
 

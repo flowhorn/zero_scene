@@ -1,15 +1,24 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:scene_metal/scene_metal.dart';
 import 'package:zero_scene_gpu/gpu_backend.dart' as gpu;
 import '../bin/downtown.dart';
+import '../bin/downtown_stats.dart';
 
 // Offline capture of the same renderer, with a fixed clock for playback.
 Future<void> main(List<String> args) async {
   final uhd = args.contains('--4k');
-  args = args.where((arg) => arg != '--4k').toList();
+  final profile = args
+      .where((a) => a.startsWith('--replay='))
+      .firstOrNull
+      ?.substring(9);
+  args = args
+      .where((arg) => arg != '--4k' && !arg.startsWith('--replay='))
+      .toList();
   if (args.isEmpty || args.length > 3) {
     throw ArgumentError(
-      'Expected [--4k] output.mp4 [frames] [seconds per frame]',
+      'Expected [--4k] [--replay=stats.json] output.mp4 [frames] [seconds per frame]',
     );
   }
   final width = uhd ? 3840 : downtownWidth,
@@ -25,6 +34,31 @@ Future<void> main(List<String> args) async {
     optimizations: MetalOptimization.values,
   );
   await gpu.initializeGpuBackend();
+  final samples = <List<num>>[];
+  final frames = <List<num?>>[];
+  if (profile != null) {
+    final data = jsonDecode(await File(profile).readAsString());
+    if (data['width'] != width ||
+        data['height'] != height ||
+        data['durationUs'] != flightSeconds * 1000000 ||
+        data['device'] != backend.deviceName) {
+      throw ArgumentError('The recording needs a matching live profile');
+    }
+    for (final row in data['samples'] as List) {
+      samples.add((row as List).cast<num>());
+    }
+    if (samples.isEmpty) throw FormatException('No live presentation samples');
+    for (final row in data['frames'] as List) {
+      if (row[0] >= 0 && row[0] < flightSeconds * 1000000) {
+        frames.add((row as List).cast<num?>());
+      }
+    }
+    frames.sort((a, b) => a[1]!.compareTo(b[1]!));
+    if (frames.length < 2) throw FormatException('No presented frames');
+  }
+  final hud = profile == null
+      ? null
+      : FlightOverlay(backend, width, height, replay: true);
   final city = await Downtown.load(backend, width: width, height: height);
   final renderer = city.renderer;
   final color = backend.context.createTexture(.devicePrivate, width, height);
@@ -65,9 +99,9 @@ Future<void> main(List<String> args) async {
         '-threads',
         '6',
         '-b:v',
-        '6000k',
+        '4600k',
         '-maxrate',
-        '6350k',
+        '4800k',
         '-bufsize',
         '7500k',
       ],
@@ -82,11 +116,37 @@ Future<void> main(List<String> args) async {
     enc.stderr.listen(stderr.add);
     try {
       await city.warmUp(color, downtownCamera(0));
+      int cursor = 0, last = -1;
+      late Uint8List pixels;
       for (int i = 0; i < count; i++) {
-        final camera = downtownCamera(i * step);
+        final time = i * step;
+        if (frames.isNotEmpty) {
+          // Sample the measured display timeline on the MP4's 60 Hz clock.
+          // Hold a slow frame for its actual duration, including stalls.
+          while (cursor + 1 < frames.length &&
+              frames[cursor + 1][1]! - frames.first[1]! <= time) {
+            cursor++;
+          }
+          if (cursor == last) {
+            enc.stdin.add(pixels);
+            await enc.stdin.flush();
+            continue;
+          }
+          last = cursor;
+        }
+        final sceneTime = frames.isEmpty ? time : frames[cursor][0]! / 1e6;
+        final camera = downtownCamera(sceneTime);
         if (step > .25) await city.warmUp(color, camera);
-        await renderer.draw(color, camera);
-        enc.stdin.add(await backend.readTextureAsync(color));
+        if (hud != null) {
+          hud.update(
+            samples
+                .takeWhile((sample) => sample.first <= sceneTime * 1e6)
+                .toList(),
+          );
+        }
+        await renderer.draw(color, camera, overlay: hud?.texture);
+        pixels = await backend.readTextureAsync(color);
+        enc.stdin.add(pixels);
         await enc.stdin.flush();
         if (i % 120 == 0) print('Frame $i on ${backend.deviceName}');
       }
@@ -100,6 +160,7 @@ Future<void> main(List<String> args) async {
     );
   } finally {
     city.dispose();
+    hud?.dispose();
     backend.host.releaseTexture(color);
   }
 }

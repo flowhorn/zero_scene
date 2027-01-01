@@ -165,6 +165,16 @@ vertex Surface mirrorVertex(constant SceneTable& scene [[buffer(0)]],
   return s;
 }
 struct Background {float4 clip [[position]];float2 uv;};
+vertex Background overlayVertex(uint i [[vertex_id]],constant Frame& frame [[buffer(1)]],texture2d<float> image [[texture(0)]]){
+  float2 uv=float2(i&1,i>>1);
+  float2 size=.164*float2(1,frame.aspect*float(image.get_height())/image.get_width());
+  float2 pos=float2(1-.018-size.x,.018*frame.aspect)+uv*size;
+  return {float4(pos*float2(2,-2)+float2(-1,1),0,1),uv};
+}
+fragment float4 overlayFragment(Background in [[stage_in]],texture2d<float> image [[texture(0)]]){
+  constexpr sampler s(filter::linear);
+  return image.sample(s,in.uv);
+}
 vertex Background backgroundVertex(uint i [[vertex_id]]){
   float2 uv=float2((i<<1)&2,i&2);
   return {float4(uv*2-1,1,1),uv};

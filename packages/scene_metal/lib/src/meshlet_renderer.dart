@@ -51,6 +51,7 @@ final class MetalMeshletRenderer {
     required this.height,
     this.direct = false,
     this.planarReflection = false,
+    this.surfaceVertices = 0,
     MetalMeshletPages? pages,
     // Optional Metal function float3 pagePosition(float3, uint, float).
     // Cluster bounds must enclose all positions over the full animation.
@@ -175,7 +176,19 @@ final class MetalMeshletRenderer {
   late final MTLLibrary _library;
   late final MTLComputePipelineState _animateState, _resetState, _compactState;
   late final MTLDepthStencilState _depthState;
+  late final _overlayDepth = _device.makeDepthStencilState(
+    descriptor: MTLDepthStencilDescriptor(
+      isDepthWriteEnabled: false,
+      depthCompareFunction: .always,
+    ),
+  )!;
   final _pipelines = <(PixelFormat, bool, bool), MTLRenderPipelineState>{};
+  final _overlays = <PixelFormat, MTLRenderPipelineState>{};
+
+  /// Optional procedural surface drawn after the sky, with the frame uniform
+  /// at slot 1 and the planar reflection (if enabled) at fragment texture 0.
+  final int surfaceVertices;
+  final _surfaces = <PixelFormat, MTLRenderPipelineState>{};
   late final GraphResource _transforms, _visible, _draws;
   late final RenderPlan<_ClusterFrame> _plan;
   bool _disposed = false;
@@ -354,7 +367,29 @@ final class MetalMeshletRenderer {
     encoder
       ..setRenderPipelineState(sky)
       ..setFragmentBuffer(frame.uniform.native, offset: 0, index: 1)
-      ..drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+      ..drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3);
+    if (!mirror && surfaceVertices > 0) {
+      final surface = _surfaces.putIfAbsent(color.format, () {
+        final desc = MTLRenderPipelineDescriptor(
+          vertexFunction: _function('surfaceVertex'),
+          fragmentFunction: _function('surfaceFragment'),
+          depthAttachmentPixelFormat: .depth32Float_stencil8,
+          stencilAttachmentPixelFormat: .depth32Float_stencil8,
+        );
+        desc.colorAttachments[0].pixelFormat = color.format.metal.$1;
+        return _device.makeRenderPipelineState(descriptor: desc)!;
+      });
+      encoder
+        ..setRenderPipelineState(surface)
+        ..setDepthStencilState(_depthState)
+        ..setVertexBuffer(frame.uniform.native, offset: 0, index: 1)
+        ..drawPrimitives(
+          type: .triangle,
+          vertexStart: 0,
+          vertexCount: surfaceVertices,
+        );
+    }
+    encoder
       ..setRenderPipelineState(mesh)
       ..setDepthStencilState(_depthState)
       ..setVertexBuffer(frame.uniform.native, offset: 0, index: 1)
@@ -380,6 +415,30 @@ final class MetalMeshletRenderer {
     } else {
       frame.batch!._execute(pass, bindPipeline: false);
     }
+    if (frame.overlay case final overlay? when !mirror) {
+      final pipeline = _overlays.putIfAbsent(color.format, () {
+        final desc = MTLRenderPipelineDescriptor(
+          vertexFunction: _function('overlayVertex'),
+          fragmentFunction: _function('overlayFragment'),
+          depthAttachmentPixelFormat: .depth32Float_stencil8,
+          stencilAttachmentPixelFormat: .depth32Float_stencil8,
+        );
+        desc.colorAttachments[0]
+          ..pixelFormat = color.format.metal.$1
+          ..isBlendingEnabled = true
+          ..sourceRGBBlendFactor = .sourceAlpha
+          ..destinationRGBBlendFactor = .oneMinusSourceAlpha
+          ..sourceAlphaBlendFactor = .one
+          ..destinationAlphaBlendFactor = .oneMinusSourceAlpha;
+        return _device.makeRenderPipelineState(descriptor: desc)!;
+      });
+      encoder
+        ..setRenderPipelineState(pipeline)
+        ..setDepthStencilState(_overlayDepth)
+        ..setVertexTexture(overlay.native, index: 0)
+        ..setFragmentTexture(overlay.native, index: 0)
+        ..drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4);
+    }
   }
 
   /// Optional inspection reads compacted IDs only after GPU completion.
@@ -388,8 +447,19 @@ final class MetalMeshletRenderer {
     Texture color,
     MeshletCamera camera, {
     void Function(List<Uint32List>)? inspect,
+    Texture? overlay,
   }) async {
     if (_disposed) throw StateError('Disposed meshlet renderer');
+    if (overlay != null &&
+        (overlay is! _Texture ||
+            overlay.context != backend._context ||
+            !overlay.isValid ||
+            !overlay.enableShaderReadUsage ||
+            overlay.sampleCount != 1 ||
+            overlay.textureType != .texture2D ||
+            identical(overlay, color))) {
+      throw ArgumentError('Expected a readable 2D overlay texture');
+    }
     if (color is! _Texture ||
         color.context != backend._context ||
         !color.enableRenderTargetUsage ||
@@ -420,6 +490,7 @@ final class MetalMeshletRenderer {
       final commands = _Commands(backend._context);
       frame.commands = commands;
       frame.color = color;
+      frame.overlay = overlay as _Texture?;
       _pool?.capture(frame);
       _plan.encode(frame);
       final done = Completer<CompletionStatus>();
@@ -450,6 +521,8 @@ final class MetalMeshletRenderer {
     _frames.clear();
     _buffers.clear();
     _pipelines.clear();
+    _overlays.clear();
+    _surfaces.clear();
   }
 }
 
@@ -548,6 +621,7 @@ final class _ClusterFrame {
   _MultiDraw? batch;
   late _Commands commands;
   late Texture color;
+  _Texture? overlay;
   _Buffer buffer(GraphResource handle) => scratch[renderer._plan.slot(handle)];
 
   List<Uint32List> inspect() {

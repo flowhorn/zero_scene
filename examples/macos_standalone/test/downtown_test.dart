@@ -10,9 +10,71 @@ import 'package:test/test.dart';
 import 'package:vector_math/vector_math.dart';
 
 import '../bin/downtown.dart';
+import '../bin/downtown_stats.dart';
 import '../bin/traffic.dart';
 
 void main() {
+  late final backend = installMetal(
+    root: Directory.current,
+    engine: Directory('../../packages/scene3d'),
+    optimizations: MetalOptimization.values,
+  );
+  test('the river animates with a stationary camera', () async {
+    const width = 320, height = 180;
+    final scene = await Downtown.load(backend, width: width, height: height);
+    addTearDown(scene.dispose);
+    final target = backend.context.createTexture(.devicePrivate, width, height);
+    addTearDown(() => backend.host.releaseTexture(target));
+    final camera = downtownCamera(0);
+    await scene.warmUp(target, camera);
+    final before = await backend.readTextureAsync(target);
+    final overlay = FlightOverlay(backend, width, height)..update([]);
+    addTearDown(overlay.dispose);
+    await scene.renderer.draw(
+      target,
+      MeshletCamera(
+        viewProjection: camera.viewProjection,
+        eye: camera.eye,
+        seconds: camera.seconds + .5,
+      ),
+      overlay: overlay.texture,
+    );
+    final after = await backend.readTextureAsync(target);
+    // The panel must draw over the sky regardless of the scene depth.
+    final pixel = (width * 18 + 277) * 4;
+    expect(after[pixel], lessThan(before[pixel] ~/ 2));
+    // Sample only the foreground, clear of the skyline and moving traffic.
+    int changed = 0;
+    for (int i = 4 * width * 135; i < before.length; i += 4) {
+      if ((before[i + 1] - after[i + 1]).abs() > 8) changed++;
+    }
+    expect(changed, greaterThan(width * 45 ~/ 4));
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test(
+    'display cadence counts presentation intervals separately from GPU work',
+    () {
+      final stats = DisplayStats();
+      for (int i = 0; i < 32; i++) {
+        final elapsed = Duration(milliseconds: 20 * i);
+        stats.complete(elapsed, const Duration(milliseconds: 7), 18);
+        stats.presented(elapsed, i == 27 ? 0 : 100 + i * .02);
+      }
+      expect(stats.dropped, 1);
+      expect(stats.snapshots.single[1], closeTo(50, .001));
+      final all = stats.summary(0, 640000);
+      expect(all['frames'], 31);
+      expect(all['fps'], closeTo(30 / .62, .001));
+      expect(all['gpuMs'], 7);
+      expect(stats.summary(0, 200000)['frames'], 10);
+    },
+  );
+
+  test('river introduction preserves the traffic clock and flight loop', () {
+    expect(downtownCamera(0).eye.z, greaterThan(downtownCamera(7.99).eye.z));
+    expect(downtownCamera(riverSeconds + 12.0).seconds, 12);
+    expect(downtownCamera(flightSeconds.toDouble()).eye, downtownCamera(0).eye);
+  });
   Uint8List asset(String name) => Uint8List.fromList(
     gzip.decode(File('assets/downtown/$name.bin.gz').readAsBytesSync()),
   );
@@ -97,6 +159,10 @@ void main() {
     expect(heights.length, 2048 * 2048);
     for (int frame = 0; frame < 60 * flightSeconds; frame++) {
       final eye = downtownCamera(frame / 60).eye;
+      if (frame < riverSeconds * 60) {
+        expect(eye.z, greaterThan(425));
+        continue;
+      }
       for (int dx = -5; dx <= 5; dx++) {
         for (int dz = -5; dz <= 5; dz++) {
           final i =
@@ -165,11 +231,6 @@ void main() {
   test(
     'GPU requests change LOD, evict and fall back on missing geometry',
     () async {
-      final backend = installMetal(
-        root: Directory.current,
-        engine: Directory('../../packages/scene3d'),
-        optimizations: MetalOptimization.values,
-      );
       final requests = <int>[];
       final data = pages(
         read: (id) async {

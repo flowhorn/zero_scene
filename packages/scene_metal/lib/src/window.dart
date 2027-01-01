@@ -55,6 +55,8 @@ Future<void> runMetalWindow({
   required int height,
   required Future<void> Function(Texture color, Duration elapsed) draw,
   int? frameLimit,
+  Duration? durationLimit,
+  void Function(Duration elapsed, double presentedSeconds)? onPresented,
   int maxFramesInFlight = 3,
 }) async {
   RangeError.checkValueInInterval(maxFramesInFlight, 1, 3, 'maxFramesInFlight');
@@ -85,14 +87,34 @@ Future<void> runMetalWindow({
 
   Future<void> render(CAMetalDrawable drawable) async {
     try {
+      final elapsed = clock.elapsed;
+      final presentation = onPresented == null ? null : Completer<double>();
+      if (presentation != null) {
+        final listener = raw.ObjCBlock_ffiVoid_idMTLDrawable.listener((value) {
+          presentation.complete(MTLDrawable.fromRaw(value).presentedTime);
+          value.ref.release();
+        });
+        try {
+          drawable.addPresentedHandler(listener);
+        } finally {
+          listener.ref.release();
+        }
+      }
       final color = objc.autoReleasePool(
         () => _Texture.drawable(gpu, drawable),
       );
       try {
         await backend.runFrame(
-          () => objc.autoReleasePool(() => draw(color, clock.elapsed)),
+          () => objc.autoReleasePool(() => draw(color, elapsed)),
         );
         if (!color.presented) throw StateError('No command wrote the drawable');
+        if (presentation != null) {
+          final stamp = await presentation.future.timeout(
+            const Duration(seconds: 3),
+            onTimeout: () => 0.0,
+          );
+          onPresented!(elapsed, stamp);
+        }
       } finally {
         backend.host.releaseTexture(color);
       }
@@ -109,6 +131,7 @@ Future<void> runMetalWindow({
     while (!_closed() && (frameLimit == null || count < frameLimit)) {
       if (pending.length == maxFramesInFlight) await pending.removeFirst();
       if (failure != null || _closed()) break;
+      if (durationLimit != null && clock.elapsed >= durationLimit) break;
       final drawable = objc.autoReleasePool(() => layer.nextDrawable());
       if (drawable == null) {
         await Future<void>.delayed(const Duration(milliseconds: 16));

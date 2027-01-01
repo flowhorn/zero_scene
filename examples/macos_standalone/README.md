@@ -50,15 +50,38 @@ and skips the Flutter Zero download.
 Run from this directory after bootstrap and `dart pub get`. The assets are bundled locally.
 
 ```sh
-dart run bin/main.dart --downtown
-dart run bin/main.dart --downtown --headless --time=8
+dart run bin/main.dart --downtown --stats
+dart run bin/main.dart --downtown --stats --4k
+dart run bin/main.dart --downtown --headless --time=21
 dart run tool/record_downtown.dart flight.mp4
 dart run tool/record_downtown.dart --4k flight-4k.mp4
 ```
 
-The [24-second camera path](bin/downtown.dart) drops to about 27 metres over Liberty Street before climbing past One World Trade Center. The window loops and accepts a starting time in seconds. Try `--time=12` to see the moving traffic. Headless rendering writes `.dart_tool/downtown.png`.
+The [32-second camera path](bin/downtown.dart) starts with eight seconds over the Hudson, then cuts to the original 24-second descent through the Financial District. The window loops. Try `--time=20` to see the traffic over Liberty Street. Headless rendering writes `.dart_tool/downtown.png`.
 
-The recorder requires FFmpeg and a new output path. By default it renders at 1600 × 900 and encodes with libx264. With `--4k` it renders both views at 3840 × 2160 and uses the macOS VideoToolbox H.264 encoder. Both modes read back 1,440 frames at a fixed simulation step for 60 fps playback. Use the benchmark tools below for timing.
+The camera starts 4.2 m above a radial grid that follows the viewer. Eight Gerstner waves displace the grid in world space. Their slopes bend the skyline reflection and drive highlights, with shorter ripples fading out first as the camera climbs. Beyond the grid, water uses the same shading on a flat surface.
+
+The window renders at 1920 × 1080 by default or 3840 × 2160 with `--4k`. The main and reflected views use the same resolution. The host fits the window to the screen while keeping the drawable resolution fixed. The optional upper-right overlay samples FPS and frame time from Metal drawable presentation timestamps. It updates roughly twice a second. GPU time measures the scene command buffer. The bars show recent FPS and the tile counter tracks resident detail pages.
+
+### Measuring and replaying the flight
+
+Keep the window visible. Add `--preview` for a floating 384-point window that leaves the drawable size unchanged. Each profile warms up for two seconds and measures one full loop with display sync enabled. The JSON file contains separate river and city results, per-frame timestamps and overlay samples. A zero presentation timestamp is counted as unpresented. Reuse the release binary after the first launch to skip rebuilding.
+
+```sh
+dart run bin/main.dart --downtown --stats --preview --profile=build/1080.json
+build/Orrery.app/Contents/MacOS/Orrery --downtown --stats --preview --4k --profile=build/4k.json
+dart run tool/record_downtown.dart --replay=build/1080.json live-hd.mp4
+dart run tool/record_downtown.dart --4k --replay=build/4k.json live-4k.mp4
+```
+
+The recorder requires FFmpeg and a new output path. It uses libx264 at 1080p and VideoToolbox H.264 at 4K. A normal recording renders 1,920 frames at a fixed simulation step. With `--replay`, the recorder re-renders the sampled camera positions and holds them according to their presentation timestamps, quantized to 60 Hz. The overlay displays the original window measurements. Tile loading may differ during replay. The MP4 playback rate alone says nothing about live rendering speed.
+
+One Apple M1 Pro run per resolution on AC power, with `--preview --stats` and other builds running, gave the following results. Both runs rendered the reflection at full resolution and allowed up to three frames in flight. Frame times use intervals between presentations. GPU time is the mean Metal execution time.
+
+| Render size | Presented frames | Mean FPS | Hudson FPS | City FPS | Mean frame | p95 frame | GPU |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1920 × 1080 | 3,256 | 101.7 | 108.7 | 99.4 | 9.83 ms | 16.67 ms | 6.74 ms |
+| 3840 × 2160 | 1,958 | 61.1 | 75.8 | 56.2 | 16.36 ms | 25.00 ms | 15.21 ms |
 
 The converter triangulates 2,056 surveyed buildings and adds nine approximate newer towers. It packs 32-triangle clusters into 89 tiles, each 200 m across. One coarse representation stays resident. A Metal compute pass selects detail within 705 m of each tile center and writes distance feedback for tiles within 876 m. Dart uses the completed frame's feedback to load and decompress up to 48 nearby detail tiles. Each submission pins its page table's slots until GPU completion. Missing tiles keep their coarse representation. Frustum compaction and indexed indirect drawing cover the main and mirrored views.
 

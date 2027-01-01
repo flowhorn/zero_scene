@@ -1,7 +1,11 @@
 import 'waterfront.dart' show skyFunctions;
 
+const waterColumns = 288, waterRows = 240;
+const waterVertices = 6 * waterColumns * waterRows;
+
 const downtownMaterial =
-    skyFunctions +
+    '$skyFunctions'
+    'constant uint waterColumns=$waterColumns,waterRows=$waterRows;\n'
     r'''
 struct Textures {
   texture2d<float> env [[id(0)]];
@@ -88,6 +92,87 @@ float3 streetColor(float2 p,float width,constant Textures& t){
   }
   return mix(blacktop,float3(.614,.61,.565),paint)*ao;
 }
+bool river(float2 p){
+  float coast=p.x<0 ? 423 : p.x<216 ? 258 : 377-max(0.0,p.x-550)*.28;
+  return p.y>coast || p.x>1250 || p.y< -1100;
+}
+
+// World-space Gerstner waves with deep-water dispersion. The two
+// derivatives follow the horizontal drift as well as vertical displacement.
+struct Swell {float3 p;float3 dx;float3 dz;};
+void wave(thread Swell& w,float2 xz,float2 dir,float length,float height,float phase,float time,float distance){
+  float k=2*pi/length;
+  float a=height*(1-smoothstep(7.*length,24.*length,distance));
+  float angle=k*dot(dir,xz)-sqrt(9.81*k)*time+phase;
+  float s=sin(angle), c=cos(angle);
+  w.p+=a*float3(.74*dir.x*c,s,.74*dir.y*c);
+  float3 delta=a*k*float3(-.74*dir.x*s,c,-.74*dir.y*s);
+  w.dx+=dir.x*delta;
+  w.dz+=dir.y*delta;
+}
+struct Water {float4 clip [[position]];float3 p;float3 n;};
+vertex Water surfaceVertex(uint index [[vertex_id]],constant Frame& frame [[buffer(1)]]){
+  float3 eye=frame.eyeTime.xyz;
+  // The detailed grid is needed only within sight of the waterfront.
+  if(eye.z< -215 && eye.z> -700 && eye.x<865)return {float4(2,2,2,1),eye,float3(0,1,0)};
+  const uint2 offsets[6]={uint2(0,0),uint2(1,0),uint2(1,1),uint2(0,0),uint2(1,1),uint2(0,1)};
+  uint cell=index/6;
+  float2 grid=float2(uint2(cell%waterColumns,cell/waterColumns)+offsets[index%6])/float2(waterColumns,waterRows);
+  float distance=2.+425.*grid.y*grid.y*grid.y;
+  float2 front=normalize(transpose(frame.vp)[3].xz);
+  float angle=(grid.x-.5)*2.65;
+  float2 dir=cos(angle)*front+sin(angle)*float2(-front.y,front.x);
+  float2 p=eye.xz+distance*dir;
+  Swell w={float3(p.x,0,p.y),float3(1,0,0),float3(0,0,1)};
+  float time=frame.eyeTime.w;
+  wave(w,p,float2(.28,.96),16.7,.26,.71,time,distance);
+  wave(w,p,float2(-.672,.741),16.1,.145,3.7,time,distance);
+  wave(w,p,float2(.91,.414),13.3,.102,2.1,time,distance);
+  wave(w,p,float2(-.8,.6),10.2,.19,.3,time,distance);
+  wave(w,p,float2(.64,.768),5.72,.121,2.4,time,distance);
+  wave(w,p,float2(-.24,.971),3.49,.082,.14,time,distance);
+  wave(w,p,float2(-.932,.362),2.13,.052,3.8,time,distance);
+  wave(w,p,float2(.881,.473),1.25,.029,1.9,time,distance);
+  return {frame.vp*float4(w.p,1),w.p,normalize(cross(w.dz,w.dx))};
+}
+
+float3 waterLight(float3 p,float3 n,float2 uv,constant Frame& frame,
+                   texture2d<float> reflection,constant Textures& t){
+  float3 v=frame.eyeTime.xyz-p;
+  float d=length(v);
+  v/=d;
+  float time=frame.eyeTime.w;
+  float2 w=p.xz*float2(1.48,3.43);
+  float a=fbm(w+time*float2(.7,1.36)),b=fbm(w.yx*1.7-time*1.21);
+  float small=1.-smoothstep(20.,250.,d);
+  n=normalize(n+float3(a-.5,0,b-.5)*(.065+.32*small));
+  float3 r=reflect(-v,n);
+  float grazing=saturate(dot(v,n));
+  float fresnel=.065+.875*pow(1.-grazing,4.2);
+  float2 slope=n.xz;
+  float2 right=normalize(transpose(frame.vp)[0].xz);
+  float2 shift=float2(dot(slope,right),dot(slope,normalize(v.xz)));
+  float2 reflected=uv+shift*float2(.19,.62);
+  reflected.y=min(reflected.y,uv.y+.74*abs(v.y));
+  float3 sky=film(radiance(float3(r.x,abs(r.y),r.z),t));
+  float3 towers=reflection.sample(bilinear,reflected,level(0)).rgb;
+  float3 env=mix(towers,sky,smoothstep(.22,.53,r.y));
+  float crest=smoothstep(.05,.58,p.y);
+  float3 body=mix(float3(.024,.108,.132),float3(.095,.308,.32),crest);
+  body*=.65+.65*saturate(dot(n,sun));
+  float3 result=mix(body,env,fresnel);
+  float shine=saturate(dot(r,sun));
+  result+=float3(1.,.839,.611)*(.42*pow(shine,104.)+2.6*pow(shine,1200.));
+  float foam=crest*smoothstep(.54,.84,(a+b)*.5)*small;
+  result=mix(result,float3(.82,.88,.86),foam*.53);
+  return mix(result,sky,smoothstep(1080.,3200.,d));
+}
+fragment float4 surfaceFragment(Water in [[stage_in]],constant Frame& frame [[buffer(1)]],
+    texture2d<float> reflection [[texture(0)]],constant Textures& t [[buffer(2)]]){
+  if(!river(in.p.xz))discard_fragment();
+  float2 uv=in.clip.xy/float2(reflection.get_width(),reflection.get_height());
+  return float4(waterLight(in.p,in.n,uv,frame,reflection,t),1);
+}
 fragment float4 mirrorFragment(Background in [[stage_in]],constant Frame& frame [[buffer(1)]],
     constant Textures& t [[buffer(2)]]){
   return float4(film(radiance(rayFor(in.uv,frame)*float3(1,-1,1),t)),1);
@@ -99,15 +184,8 @@ fragment float4 backgroundFragment(Background in [[stage_in]],constant Frame& fr
   if(r.y>=-.0001)return float4(sky,1);
   float dist=-frame.eyeTime.y/r.y;
   float2 p=frame.eyeTime.xz+r.xz*dist;
-  float time=frame.eyeTime.w;
-  float coast=p.x<0 ? 423 : p.x<216 ? 258 : 377-max(0.0,p.x-550)*.28;
-  if(p.y>coast || p.x>1250 || p.y< -1100){
-    float2 w=p*float2(.091,.22);
-    float a=fbm(w+time*.34),b=fbm(w.yx*1.6-time*.29);
-    float2 uv=float2(in.uv.x,1-in.uv.y)+(float2(a,b)-.5)*float2(.014,.115);
-    float3 reflected=reflection.sample(bilinear,uv,level(0)).rgb;
-    float3 col=mix(float3(.06,.17,.22),reflected,.36+.5*pow(1+r.y,5.0))+.16*(a+b-1);
-    return float4(mix(col,sky,smoothstep(520.0,2600.0,dist)),1);
+  if(river(p)){
+    return float4(waterLight(float3(p.x,0,p.y),float3(0,1,0),float2(in.uv.x,1-in.uv.y),frame,reflection,t),1);
   }
   float3 asphalt=streetColor(p,dist*.00042,t);
   float2 slab=abs(fract(p*.435)-.5);

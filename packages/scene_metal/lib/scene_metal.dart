@@ -13,7 +13,10 @@ import 'dart:typed_data';
 import 'package:apple_metal/apple_metal.dart';
 import 'package:apple_metal/raw.dart'
     as raw
-    show CAMetalLayer, ObjCBlock_ffiVoid_idMTLCommandBuffer;
+    show
+        CAMetalLayer,
+        ObjCBlock_ffiVoid_idMTLCommandBuffer,
+        ObjCBlock_ffiVoid_idMTLDrawable;
 import 'package:ffi/ffi.dart';
 import 'package:image/image.dart' as img;
 import 'package:objective_c/objective_c.dart' as objc;
