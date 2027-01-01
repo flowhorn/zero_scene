@@ -1,3 +1,4 @@
+import 'downtown_terrain.dart' show patchQuads, terrainRange, morphStart;
 import 'waterfront.dart' show skyFunctions;
 
 const waterColumns = 320, waterRows = 304;
@@ -5,6 +6,7 @@ const waterVertices = 6 * waterColumns * waterRows;
 
 const downtownMaterial =
     '$skyFunctions'
+    'constant uint patchQuads=$patchQuads; constant float terrainRange=$terrainRange, morphStart=$morphStart;\n'
     'constant uint waterColumns=$waterColumns,waterRows=$waterRows;\n'
     r'''
 struct Textures {
@@ -15,6 +17,7 @@ struct Textures {
   texture2d<float> streets [[id(4)]];
   texture2d<float> segments [[id(5)]];
   texture2d<float> light [[id(6)]];
+  texture2d<float> terrain [[id(7)]];
 };
 constexpr sampler bilinear(filter::linear,address::clamp_to_edge);
 constexpr sampler panels(filter::linear,mip_filter::linear,s_address::mirrored_repeat,t_address::repeat,max_anisotropy(4));
@@ -263,6 +266,52 @@ fragment float4 mirrorFragment(Background in [[stage_in]],constant Frame& frame 
     constant Textures& t [[buffer(2)]]){
   return float4(film(radiance(rayFor(in.uv,frame)*float3(1,-1,1),t)),1);
 }
+float2 terrainUV(float2 p, texture2d<float> heights){
+  return (p*.5+512.5)/float2(heights.get_width(),heights.get_height());
+}
+float3 groundPosition(float3 p,uint tag,texture2d<float> heights){
+  // Survey buildings retain their roof elevations. Only street furniture,
+  // vegetation and animated vehicles follow the heightfield.
+  if((tag&15u)>5u) p.y+=heights.sample(bilinear,terrainUV(p.xz,heights),level(0)).r;
+  return p;
+}
+struct Land { float4 clip [[position]]; float3 world; };
+vertex Land terrainVertex(device const float4 *patches [[buffer(0)]],
+    constant Frame& frame [[buffer(1)]],texture2d<float> heights [[texture(1)]],
+    uint i [[vertex_id]], uint instance [[instance_id]]){
+  const uint2 corner[]={uint2(0,0),uint2(1,0),uint2(0,1),uint2(1,0),uint2(1,1),uint2(0,1)};
+  float4 tile=patches[instance];
+  float spacing=tile.z/float(patchQuads);
+  float2 p=tile.xy+spacing*float2(uint2(i/6%patchQuads,i/6/patchQuads)+corner[i%6]);
+  float3 world=groundPosition(float3(p.x,0,p.y),6u,heights);
+  // Match TerrainLodSelection.morphedVertex, including a second collapse
+  // when the adjacent patch is two levels coarser.
+  for(uint lod=uint(tile.w);lod<2;lod++,spacing*=2){
+    float end=terrainRange*float(1u<<lod)*.95;
+    float m=saturate((distance(world,frame.eyeTime.xyz)/end-morphStart)/(1.-morphStart));
+    p-=spacing*m*step(float2(.25),fract(p/(2.*spacing)));
+    world=groundPosition(float3(p.x,0,p.y),6u,heights);
+    if(m<1.)break;
+  }
+  return {frame.vp*float4(world,1),world};
+}
+float4 streetLight(float2 p,float dist,float3 r,float3 sky,float slope,constant Textures& t);
+fragment float4 terrainFragment(Land in [[stage_in]],constant Frame& frame [[buffer(1)]],
+    constant Textures& t [[buffer(2)]]){
+  float2 p=in.world.xz;
+  float3 n=normalize(cross(dfdx(in.world),dfdy(in.world)));
+  if(n.y<0)n=-n;
+  float3 land=t.terrain.sample(bilinear,terrainUV(p,t.terrain),level(0)).rgb;
+  // Resolve the narrow quay edge analytically inside the two-metre cells.
+  if(land.b>.999 || river(p))discard_fragment();
+  float3 ray=in.world-frame.eyeTime.xyz;
+  float dist=length(ray);
+  float3 r=ray/dist;
+  float3 sky=dist>0 && max(abs(p.x),abs(p.y))>970 ? film(radiance(r,t)) : float3(0);
+  float slope=clamp(dot(n,sun)/sun.y,.55,1.42);
+  slope*=1.+land.g*.24*(noise(p*.67)-.5);
+  return streetLight(p,dist,r,sky,slope,t);
+}
 fragment float4 backgroundFragment(Background in [[stage_in]],constant Frame& frame [[buffer(1)]],
     texture2d<float> reflection [[texture(0)]],constant Textures& t [[buffer(2)]]){
   float3 r=rayFor(in.uv,frame);
@@ -273,12 +322,16 @@ fragment float4 backgroundFragment(Background in [[stage_in]],constant Frame& fr
   if(river(p)){
     return float4(waterLight(float3(p.x,0,p.y),float3(0,1,0),0,float2(in.uv.x,1-in.uv.y),frame,reflection,t),1);
   }
+  if(max(abs(p.x),abs(p.y))<1024)return float4(sky,1);
+  return streetLight(p,dist,r,sky,1.,t);
+}
+float4 streetLight(float2 p,float dist,float3 r,float3 sky,float slope,constant Textures& t){
   float3 asphalt=streetColor(p,dist*.00042,t);
   float2 slab=abs(fract(p*.435)-.5);
   float seams=smoothstep(.462,.49,max(slab.x,slab.y));
   asphalt*=.72+.35*noise(p*1.6)+.14*noise(p*.23)-.16*seams*step(.22,asphalt.r);
   float light=t.light.sample(bilinear,.5+p/2048,level(0)).r;
-  asphalt*=mix(float3(.21,.26,.33),float3(1.34,1.13,.91),light);
+  asphalt*=mix(float3(.21,.26,.33),float3(1.34,1.13,.91)*slope,light);
   float boundary=smoothstep(970.0,1480.0,max(abs(p.x),abs(p.y)));
   return float4(mix(film(aerial(asphalt,dist,r)),sky,boundary),1);
 }
@@ -402,6 +455,7 @@ float3 bounce(float3 o,float3 r,float3 env,float distance,constant Textures& t){
 
 fragment float4 meshFragment(Surface in [[stage_in]],constant Frame& frame [[buffer(1)]],
     constant Textures& t [[buffer(2)]]){
+  applyPageLod(in);
   float3 p=in.world;
   float3 eye=frame.eyeTime.xyz*float3(1,in.mirror,1);
   float3 v=normalize(eye-p);

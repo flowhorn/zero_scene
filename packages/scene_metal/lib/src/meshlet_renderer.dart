@@ -40,6 +40,21 @@ final class MeshletCamera {
   }
 }
 
+/// Instanced ground patches. Each selection returns packed float4 records
+/// consumed by terrainVertex at buffer 0. The height atlas is borrowed at
+/// vertex texture 1. Paged geometry accesses it through scene table ID 5.
+final class MetalMeshletTerrain {
+  const MetalMeshletTerrain({
+    required this.heights,
+    required this.maxPatches,
+    required this.verticesPerPatch,
+    required this.select,
+  });
+  final Texture heights;
+  final int maxPatches, verticesPerPatch;
+  final Float32List Function(MeshletCamera camera) select;
+}
+
 /// One resident immutable scene, one compiled plan, and a bounded pool of
 /// per-submission scratch sets. Use a separate renderer per target size.
 /// [direct] draws the same geometry in a single unculled instanced draw.
@@ -52,6 +67,7 @@ final class MetalMeshletRenderer {
     this.direct = false,
     this.planarReflection = false,
     this.surfaceVertices = 0,
+    this.terrain,
     MetalMeshletPages? pages,
     // Optional Metal function float3 pagePosition(float3, uint, float).
     // Cluster bounds must enclose all positions over the full animation.
@@ -72,7 +88,14 @@ final class MetalMeshletRenderer {
         'Streamed geometry needs the matching indirect scene',
       );
     }
-    for (final texture in materialTextures) {
+    if (terrain case final ground?) {
+      if (ground.maxPatches < 1 ||
+          ground.verticesPerPatch < 3 ||
+          materialSource == null) {
+        throw ArgumentError('Invalid terrain pipeline');
+      }
+    }
+    for (final texture in [...materialTextures, ?terrain?.heights]) {
       if (texture is! _Texture ||
           texture.context != backend._context ||
           !texture.enableShaderReadUsage ||
@@ -101,6 +124,8 @@ final class MetalMeshletRenderer {
           source:
               '${pages == null ? "" : "#define PAGED_GEOMETRY 1\n"}'
               '${pages?.pinDetail == true ? "#define PIN_DETAIL 1\n" : ""}'
+              '${pages?.lod == null ? "" : "#define SCREEN_LOD 1\n"}'
+              '${terrain == null ? "" : "#define TERRAIN 1\n"}'
               '${pageVertexSource == null ? "" : "#define ANIMATE_PAGES 1\n"}'
               '$_meshletSource\n${pageVertexSource ?? ""}\n${materialSource ?? _defaultMeshletMaterial}',
         ) ??
@@ -120,6 +145,7 @@ final class MetalMeshletRenderer {
     try {
       _indices = _upload(scene.geometry.indices);
       if (pages != null) _pool = _PagePool(pages, this);
+      if (pages?.lod case final lod?) _groups = _upload(lod.groups);
       if (materialTextures.isNotEmpty) {
         final encoder = _function(
           'meshFragment',
@@ -161,6 +187,9 @@ final class MetalMeshletRenderer {
   final List<Texture> materialTextures;
   _Buffer? _textures;
   _PagePool? _pool;
+  _Buffer? _groups;
+  final MetalMeshletTerrain? terrain;
+  final _terrains = <PixelFormat, MTLRenderPipelineState>{};
   int get residentPages => _pool?._fixed?.length ?? _pool?._slots.length ?? 0;
   int get pageUploads => _pool?.uploads ?? 0;
   int get pageEvictions => _pool?.evictions ?? 0;
@@ -304,6 +333,11 @@ final class MetalMeshletRenderer {
         ..setBuffer(frame.pageTable!.native, offset: 0, index: 5)
         ..setBuffer(frame.feedback!.native, offset: 0, index: 6);
     }
+    if (_groups case final groups?) {
+      encoder
+        ..setBuffer(groups.native, offset: 0, index: 7)
+        ..setBuffer(frame.weights!.native, offset: 0, index: 8);
+    }
     encoder
       ..setComputePipelineState(_animateState)
       ..dispatchThreadgroups(
@@ -369,6 +403,32 @@ final class MetalMeshletRenderer {
       ..setRenderPipelineState(sky)
       ..setFragmentBuffer(frame.uniform.native, offset: 0, index: 1)
       ..drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3);
+    if (terrain case final ground?) {
+      if (!mirror && frame.patchCount > 0) {
+        encoder.setVertexTexture((ground.heights as _Texture).native, index: 1);
+        final pipeline = _terrains.putIfAbsent(color.format, () {
+          final desc = MTLRenderPipelineDescriptor(
+            vertexFunction: _function('terrainVertex'),
+            fragmentFunction: _function('terrainFragment'),
+            depthAttachmentPixelFormat: .depth32Float_stencil8,
+            stencilAttachmentPixelFormat: .depth32Float_stencil8,
+          );
+          desc.colorAttachments[0].pixelFormat = color.format.metal.$1;
+          return _device.makeRenderPipelineState(descriptor: desc)!;
+        });
+        encoder
+          ..setRenderPipelineState(pipeline)
+          ..setDepthStencilState(_depthState)
+          ..setVertexBuffer(frame.patches!.native, offset: 0, index: 0)
+          ..setVertexBuffer(frame.uniform.native, offset: 0, index: 1)
+          ..drawPrimitivesWithInstanceCount(
+            type: .triangle,
+            vertexStart: 0,
+            vertexCount: ground.verticesPerPatch,
+            instanceCount: frame.patchCount,
+          );
+      }
+    }
     if (!mirror && surfaceVertices > 0) {
       final surface = _surfaces.putIfAbsent(color.format, () {
         final desc = MTLRenderPipelineDescriptor(
@@ -493,6 +553,23 @@ final class MetalMeshletRenderer {
       frame.commands = commands;
       frame.color = color;
       frame.overlay = overlay as _Texture?;
+      if (terrain case final ground?) {
+        final patches = ground.select(camera);
+        if (patches.length % 4 != 0 || patches.length > ground.maxPatches * 4) {
+          throw StateError('Invalid terrain patch count');
+        }
+        frame.patchCount = patches.length ~/ 4;
+        if (patches.isNotEmpty) {
+          frame.patches!.overwrite(ByteData.sublistView(patches));
+        }
+      }
+      if (_pool?.source.lod case final lod?) {
+        final weights = lod.coverage(camera);
+        if (weights.length != lod.count) {
+          throw StateError('Invalid LOD weight count');
+        }
+        frame.weights!.overwrite(ByteData.sublistView(weights));
+      }
       _pool?.capture(frame);
       _plan.encode(frame);
       final done = Completer<CompletionStatus>();
@@ -525,6 +602,7 @@ final class MetalMeshletRenderer {
     _pipelines.clear();
     _overlays.clear();
     _surfaces.clear();
+    _terrains.clear();
   }
 }
 
@@ -545,11 +623,21 @@ final class _MetalSceneTable {
       entries.add(buffer);
       encoder.setBuffer(buffer.native, offset: 0, index: id);
     }
+    // Indirect draws inherit buffers. Pass the height texture through the
+    // scene argument buffer so both the primary and mirror draws can use it.
+    if (renderer.terrain case final ground?) {
+      _heights = ground.heights as _Texture;
+      encoder.setTexture(_heights!.native, index: 5);
+    }
   }
+  _Texture? _heights;
   late final _Buffer table;
   final entries = <_Buffer>[];
   void bindCompute(MTLComputeCommandEncoder encoder) {
     encoder.setBuffer(table.native, offset: 0, index: 0);
+    if (_heights case final heights?) {
+      encoder.useResource(heights.native, usage: .read);
+    }
     for (final buffer in entries) {
       encoder.useResource(buffer.native, usage: .read);
     }
@@ -557,6 +645,13 @@ final class _MetalSceneTable {
 
   void bindVertex(MTLRenderCommandEncoder encoder) {
     encoder.setVertexBuffer(table.native, offset: 0, index: 0);
+    if (_heights case final heights?) {
+      encoder.useResourceWithStages(
+        heights.native,
+        usage: .read,
+        stages: .vertex,
+      );
+    }
     for (final buffer in entries) {
       encoder.useResourceWithStages(
         buffer.native,
@@ -573,6 +668,12 @@ final class _ClusterFrame {
     if (renderer._pool case final pool?) {
       pageTable = _Buffer(renderer._device, .hostVisible, pool.count * 4);
       feedback = _Buffer(renderer._device, .hostVisible, pool.count * 4);
+    }
+    if (renderer.terrain case final ground?) {
+      patches = _Buffer(renderer._device, .hostVisible, ground.maxPatches * 16);
+    }
+    if (renderer._pool?.source.lod case final lod?) {
+      weights = _Buffer(renderer._device, .hostVisible, lod.count * 4);
     }
     if (renderer.planarReflection) {
       reflection = context.createTexture(
@@ -612,7 +713,8 @@ final class _ClusterFrame {
   }
   final MetalMeshletRenderer renderer;
   bool busy = false;
-  _Buffer? pageTable, feedback;
+  _Buffer? pageTable, feedback, patches, weights;
+  int patchCount = 0;
   int serial = 0;
   final pinned = <int>[];
   late final Texture depth;
@@ -641,6 +743,8 @@ final class _ClusterFrame {
   void dispose() {
     final host = renderer.backend.host;
     batch?.dispose();
+    if (patches != null) host.releaseBuffer(patches!);
+    if (weights != null) host.releaseBuffer(weights!);
     if (pageTable != null) host.releaseBuffer(pageTable!);
     if (feedback != null) host.releaseBuffer(feedback!);
     host.releaseTexture(depth);

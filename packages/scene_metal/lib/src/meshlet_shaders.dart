@@ -14,6 +14,9 @@ struct SceneTable {
   device const Cluster *clusters [[id(2)]];
   device const float4 *materials [[id(3)]];
   device const float4 *attributes [[id(4)]];
+#ifdef TERRAIN
+  texture2d<float> heights [[id(5)]];
+#endif
 };
 struct Frame {
   float4x4 vp;
@@ -28,6 +31,9 @@ kernel void animateScene(constant SceneTable& scene [[buffer(0)]],
     constant Frame& frame [[buffer(1)]], device Transform *out [[buffer(2)]],
 #ifdef PAGED_GEOMETRY
     device const int *pages [[buffer(5)]], device atomic_uint *feedback [[buffer(6)]],
+#ifdef SCREEN_LOD
+    device const uint *groups [[buffer(7)]], device const float *weights [[buffer(8)]],
+#endif
 #endif
     uint i [[thread_position_in_grid]]) {
   if(i>=frame.count) return;
@@ -35,17 +41,23 @@ kernel void animateScene(constant SceneTable& scene [[buffer(0)]],
 #ifdef PAGED_GEOMETRY
   float4 tile=scene.attributes[i];
   uint id=uint(abs(tile.z))-1;
-#ifdef PIN_DETAIL
-  float offset=tile.z>0 ? tile.w+float(pages[id]) : -1.0f;
-#else
-  float d=distance(tile.xy,frame.eyeTime.xz);
   int slot=pages[id];
-  bool fine=d<705 && slot>=0;
-  // Both representations share a tile center, so they always agree on LOD.
+#ifndef PIN_DETAIL
+  float d=distance(tile.xy,frame.eyeTime.xz);
   atomic_store_explicit(&feedback[id],d<876 ? uint(d*100) : 0xffffffffu,memory_order_relaxed);
-  float offset=(fine==(tile.z>0))?tile.w+(fine?float(slot):0.0f):-1.0f;
 #endif
-  out[i]={item.origin,float4(1,0,item.origin.w,offset)};
+#ifdef SCREEN_LOD
+  uint group=groups[i];
+  float detail=slot<0 ? 0.0f : (group==0 ? 1.0f : saturate(weights[group-1]));
+#elif defined(PIN_DETAIL)
+  float detail=1.0f;
+#else
+  float detail=d<705 && slot>=0 ? 1.0f : 0.0f;
+#endif
+  // Positive fine and negative coarse cover complementary screen samples.
+  float fade=tile.z>0 ? detail : detail-1.0f;
+  float offset=fade==0 ? -1.0f : tile.w+(tile.z>0 ? float(slot) : 0.0f);
+  out[i]={item.origin,float4(1,fade,item.origin.w,offset)};
 #else
   float4 p=item.parameters;
   float height=p.x*(1.0f+p.w*sin(frame.eyeTime.w*1.6f+float(i%137)*0.73f));
@@ -78,6 +90,7 @@ kernel void compactClusters(constant SceneTable& scene [[buffer(0)]],
     Transform t=transforms[i];
 #ifdef PAGED_GEOMETRY
     keep=t.rotationHeightMaterial.w>=0;
+    t.rotationHeightMaterial.y=0; // Coverage occupies the unused sine lane.
 #endif
     Cluster cluster=scene.clusters[group];
     float3 c=worldPosition(float3(cluster.center),t);
@@ -127,6 +140,9 @@ struct CityVertex {packed_short3 position; ushort tag; packed_char4 normal;};
 #ifdef ANIMATE_PAGES
 float3 pagePosition(float3 p,uint tag,float seconds);
 #endif
+#ifdef TERRAIN
+float3 groundPosition(float3 p,uint tag,texture2d<float> heights);
+#endif
 #define PAGE_PARAM device const CityVertex *vertices [[buffer(4)]],
 #define PAGE_INPUT device const CityVertex *vertices,
 #define PAGE_ARG vertices,
@@ -145,9 +161,12 @@ Surface projectVertex(constant SceneTable& scene, constant Frame& frame, device 
 #ifdef ANIMATE_PAGES
   world=pagePosition(world,uint(v.tag),frame.eyeTime.w);
 #endif
+#ifdef TERRAIN
+  world=groundPosition(world,uint(v.tag),scene.heights);
+#endif
   float3 normal=float3(v.normal.xyz)/127.0;
   uint uv=uchar(v.normal.w);
-  return {frame.vp*float4(world,1),world,world,float4(1),uint(v.tag),normal,float2(uv&15u,uv>>4)/15.0,1.0};
+  return {frame.vp*float4(world,1),world,world,float4(1,1,1,t.rotationHeightMaterial.y),uint(v.tag),normal,float2(uv&15u,uv>>4)/15.0,1.0};
 #else
   float3 p=float3(scene.positions[vertexId]);
   Shape shape=shapeVertex(p,t,scene.attributes[i],vertexId);
@@ -167,6 +186,15 @@ vertex Surface mirrorVertex(constant SceneTable& scene [[buffer(0)]],
   s.clip=frame.vp*float4(s.world*float3(1,-1,1),1);
   s.mirror=-1;
   return s;
+}
+void applyPageLod(Surface in) {
+#ifdef SCREEN_LOD
+  float fade=in.tint.w;
+  if(abs(fade)<1.0f){
+    float rank=fract(52.982f*fract(dot(floor(in.clip.xy),float2(.06711056f,.00583715f))));
+    if(fade>0 ? rank>=fade : rank<1.0f+fade) discard_fragment();
+  }
+#endif
 }
 struct Background {float4 clip [[position]];float2 uv;};
 vertex Background overlayVertex(uint i [[vertex_id]],constant Frame& frame [[buffer(1)]],texture2d<float> image [[texture(0)]]){
@@ -196,6 +224,7 @@ fragment float4 backgroundFragment(Background in [[stage_in]],constant Frame& fr
   return float4(0.025,0.04,0.075,1);
 }
 fragment float4 meshFragment(Surface in [[stage_in]],constant Frame& frame [[buffer(1)]]){
+  applyPageLod(in);
   float3 normal=normalize(cross(dfdx(in.world),dfdy(in.world)));
   float light=0.25+0.75*abs(dot(normal,normalize(float3(0.5,1,0.3))));
   return float4(in.tint.rgb*light,1);

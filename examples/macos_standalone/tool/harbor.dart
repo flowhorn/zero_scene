@@ -1,11 +1,7 @@
 part of 'build_city_tiles.dart';
 
 // An illustrative marina and esplanade on the demo's simplified waterline.
-double _bank(double x) => x < 0
-    ? 423
-    : x < 216
-    ? 258
-    : 377 - math.max(0.0, x - 550) * .20;
+double _bank(double x) => terrain.bank(x);
 
 void _promenade() {
   for (int i = 0; i < _size; i++) {
@@ -24,14 +20,48 @@ void _promenade() {
       _paint(k, walk ? 0x767475 : 0x475432);
     }
   }
-  for (double x = -975; x < 984; x += 8 + _rng.nextDouble() * 5) {
-    for (final offset in [13, 26, 47, 74, 101]) {
-      final z = _bank(x) - offset - 6 * _rng.nextDouble();
-      if (_roadDistance[_pixel(_texel(x), _texel(z))] < 5) continue;
-      if (offset > 15 && _rng.nextDouble() < .32) continue;
-      _plant(Vector3(x, 0, z), 3 + _rng.nextDouble() * 2.8);
+  // Use Scene's seeded, slope- and layer-aware scatter. Bake the resulting
+  // transforms into the same detailed tree meshes as the NYC street census.
+  final land = terrain.DowntownTerrain(_ground, heights).component;
+  final root = Node();
+  land.foliage.add(
+    TerrainFoliageRecipe(
+      geometry: UnskinnedGeometry(),
+      material: PhysicallyBasedMaterial(),
+      layer: 1,
+      density: .005,
+      maxSlopeDegrees: 22,
+      minScale: .65,
+      maxScale: 1.42,
+      seed: 7701,
+      cullDistance: 1180,
+    ),
+  );
+  TerrainFoliageManager(land.data, root, land.palette)
+    ..cellSize = 64
+    ..maxBuildsPerUpdate = 4096
+    ..update(land.foliage, Vector3(0, 0, 290));
+  var planted = 0;
+  for (final node in root.children) {
+    final mesh = node.getComponent<InstancedMeshComponent>()?.instancedMesh;
+    if (mesh == null) continue;
+    for (var i = 0; i < mesh.instanceCount; i++) {
+      final transform = mesh.instanceTransformAt(i);
+      final p = transform.getTranslation()
+        ..y = 0; // Ground offset is applied in Metal.
+      final d = _bank(p.x) - p.z;
+      if (d < 10 ||
+          d > 125 ||
+          _roadDistance[_pixel(_texel(p.x), _texel(p.z))] < 5) {
+        continue;
+      }
+      final before = _trees;
+      _plant(p, 3.8 * transform.getMaxScaleOnAxis());
+      planted += _trees - before;
     }
   }
+  if (planted == 0) throw StateError('Empty waterfront foliage');
+  print('$planted terrain trees');
 }
 
 final _east = Vector3(0, 0, -1), _south = Vector3(1, 0, 0);

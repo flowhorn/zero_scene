@@ -1,5 +1,18 @@
 part of '../scene_metal.dart';
 
+/// One-based object IDs shared by the coarse and detailed cluster rows.
+/// Zero keeps the highest resident detail. Coverage is copied on submission.
+final class MetalMeshletLod {
+  const MetalMeshletLod({
+    required this.groups,
+    required this.count,
+    required this.coverage,
+  });
+  final Uint32List groups;
+  final int count;
+  final Float32List Function(MeshletCamera camera) coverage;
+}
+
 /// Two spatial LODs. A page is a list of padded triangle clusters. Vertices
 /// use signed xyz in 5 cm units, a uint16 surface tag and a signed byte normal
 /// followed by packed UNORM4 UVs (U in the low nibble). The base LOD stays resident.
@@ -14,6 +27,7 @@ final class MetalMeshletPages {
     required this.triangles,
     this.capacity = 48,
     this.pinDetail = false,
+    this.lod,
   }) : pageSizes = List.unmodifiable(pageSizes) {
     final vertices = triangles * 3;
     if (capacity < 1 ||
@@ -27,6 +41,13 @@ final class MetalMeshletPages {
         bounds.length % 8 != 0 ||
         pageSizes.any((s) => s <= 0 || s % (vertices * 12) != 0)) {
       throw ArgumentError('Invalid tile or cluster dimensions');
+    }
+    if (lod case final selection?) {
+      if (selection.count < 1 ||
+          selection.groups.length != bounds.length ~/ 8 ||
+          selection.groups.any((i) => i > selection.count)) {
+        throw ArgumentError('Invalid cluster LOD groups');
+      }
     }
     final rows = Float32List(bounds.length);
     final attributes = Float32List(bounds.length ~/ 2);
@@ -76,8 +97,10 @@ final class MetalMeshletPages {
   final List<int> pageSizes;
   final int triangles, capacity;
 
-  /// Pack all detail pages contiguously and keep a stable silhouette at any
-  /// distance. Call waitForPages before timing the first frame in this mode.
+  final MetalMeshletLod? lod;
+
+  /// Keep all detail pages resident. With [lod] the base stays resident too.
+  /// Call waitForPages before timing the first frame in this mode.
   final bool pinDetail;
   final Future<Uint8List> Function(int id) readPage;
   late final MeshletScene scene;
@@ -87,18 +110,20 @@ final class _PagePool {
   _PagePool(this.source, MetalMeshletRenderer renderer) {
     stride = source.pageSizes.reduce(math.max);
     final bytes = source.pinDetail
-        ? source.pageSizes.reduce((a, b) => a + b)
+        ? baseBytes + source.pageSizes.reduce((a, b) => a + b)
         : source.base.length + source.capacity * stride;
     if (bytes > renderer._device.maxBufferLength || bytes ~/ 12 >= 1 << 24) {
       throw ArgumentError('Geometry exceeds the page address range');
     }
     vertices = _Buffer(renderer._device, .hostVisible, bytes);
     renderer._buffers.add(vertices);
-    if (!source.pinDetail) {
+    if (baseBytes > 0) {
       vertices.overwrite(ByteData.sublistView(source.base));
     }
   }
   final MetalMeshletPages source;
+  int get baseBytes =>
+      source.pinDetail && source.lod == null ? 0 : source.base.length;
   late final _Buffer vertices;
   late final int stride;
   final _slots = <int, int>{};
@@ -114,7 +139,7 @@ final class _PagePool {
 
   Future<void> _pack() async {
     final offsets = Int32List(count);
-    int byteOffset = 0;
+    int byteOffset = baseBytes;
     for (int id = 0; id < count; id++) {
       final page = await source.readPage(id);
       if (page.length != source.pageSizes[id]) {

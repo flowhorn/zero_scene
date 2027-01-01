@@ -11,6 +11,7 @@ import 'package:vector_math/vector_math.dart';
 
 import '../bin/downtown.dart';
 import '../bin/downtown_stats.dart';
+import '../bin/downtown_terrain.dart';
 import '../bin/traffic.dart';
 
 void main() {
@@ -109,6 +110,78 @@ void main() {
     gzip.decode(File('assets/downtown/$name.bin.gz').readAsBytesSync()),
   );
 
+  test(
+    'terrain shares borders, excludes the river and refines nearby ground',
+    () {
+      final land = DowntownTerrain(asset('ground'), asset('roofs'));
+      final data = land.component;
+      expect(land.regions.length, 48);
+      expect(data.heightAt(100, 300), isNull);
+      expect(data.heightAt(100, 258), closeTo(0, .01));
+      expect(data.heightAt(100, 0), greaterThan(1));
+      expect(data.heightAt(100, 257), isNotNull);
+      expect(data.heightAt(300, 300), isNotNull);
+      final atlas = land.atlas();
+      var grass = 0;
+      for (final s in land.regions) {
+        final r = s.region;
+        expect(r.maxHeight, lessThan(6.5));
+        for (var i = 0; i < 129; i++) {
+          for (final v in [i, i * 129, i * 129 + 128, 128 * 129 + i]) {
+            final x = (r.coord.x + 4) * 128 + v % 129;
+            final z = (r.coord.z + 4) * 128 + v ~/ 129;
+            expect(atlas[(z * terrainWidth + x) * 4], r.heights[v]);
+          }
+        }
+      }
+      for (var i = 1; i < atlas.length; i += 4) {
+        if (atlas[i] > 0) grass++;
+      }
+      expect(grass, greaterThan(1000));
+      final patches = land.select(downtownCamera(20));
+      expect(patches.length, lessThan(land.capacity * 4));
+      final levels = {for (var k = 3; k < patches.length; k += 4) patches[k]};
+      expect(levels, containsAll([0, 1, 2]));
+    },
+  );
+
+  test(
+    'building coverage follows projected diameter and blends across the threshold',
+    () {
+      final lod = buildingLod(
+        Uint32List.fromList([1, 1]),
+        Float32List.fromList([0, 0, 0, 7.5]),
+      );
+      double at(double distance, {double fov = 1.57079632679}) => lod
+          .coverage(
+            MeshletCamera(
+              viewProjection: makePerspectiveMatrix(fov, 16 / 9, .5, 4500),
+              eye: Vector3(0, 0, distance),
+              seconds: 0,
+            ),
+          )
+          .single;
+      expect(at(0), 1);
+      expect(at(100), closeTo(.5, .001));
+      expect(at(200), 0);
+      expect(at(200, fov: .5), 1);
+      expect(at(101), lessThan(at(99)));
+    },
+  );
+
+  test('every fading building has complete base and detail groups', () {
+    final bounds = Float32List.sublistView(asset('bounds'));
+    final groups = Uint32List.sublistView(asset('groups'));
+    final spheres = Float32List.sublistView(asset('spheres'));
+    expect(groups.length, bounds.length ~/ 8);
+    final mask = Uint8List(1 + spheres.length ~/ 4);
+    for (var i = 0; i < groups.length; i++) {
+      mask[groups[i]] |= bounds[i * 8 + 6] > 0 ? 1 : 2;
+    }
+    expect(mask.length, greaterThan(1000));
+    expect(mask.skip(1), everyElement(3));
+  });
+
   test('street index only references normalized, finite road segments', () {
     final ground = asset('ground'),
         segments = Float32List.sublistView(asset('segments'));
@@ -206,10 +279,12 @@ void main() {
   // frustum covers both so that only LOD selection affects the visible IDs.
   MetalMeshletPages pages({
     int offset = 0,
+    MetalMeshletLod? lod,
     bool pinDetail = false,
     required Future<Uint8List> Function(int) read,
   }) => MetalMeshletPages(
     pinDetail: pinDetail,
+    lod: lod,
     bounds: Float32List.fromList([
       0,
       0,
@@ -250,6 +325,46 @@ void main() {
     capacity: 1,
     readPage: read,
   );
+  test(
+    'GPU selects each LOD group independently and keeps both while fading',
+    () async {
+      final weights = Float32List.fromList([0, 1]);
+      final data = pages(
+        pinDetail: true,
+        read: (id) async => Uint8List(36),
+        lod: MetalMeshletLod(
+          groups: Uint32List.fromList([1, 1, 2, 2]),
+          count: 2,
+          coverage: (_) => weights,
+        ),
+      );
+      final renderer = MetalMeshletRenderer(
+        backend,
+        data.scene,
+        width: 32,
+        height: 32,
+        pages: data,
+      );
+      addTearDown(renderer.dispose);
+      final target = backend.context.createTexture(.devicePrivate, 32, 32);
+      addTearDown(() => backend.host.releaseTexture(target));
+      Future<void> check(List<int> ids) => renderer.draw(
+        target,
+        MeshletCamera(
+          viewProjection: Matrix4.identity(),
+          eye: Vector3.zero(),
+          seconds: 0,
+        ),
+        inspect: (groups) => expect(groups.single, unorderedEquals(ids)),
+      );
+      await check([0, 3]);
+      weights[0] = .5;
+      await check([0, 1, 3]);
+      weights.setAll(0, [1, 0]);
+      await check([1, 2]);
+    },
+  );
+
   test('rejects clusters extending past the page', () {
     expect(
       () => pages(offset: 3, read: (id) async => Uint8List(36)),

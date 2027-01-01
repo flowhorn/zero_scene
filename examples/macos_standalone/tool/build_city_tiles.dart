@@ -6,6 +6,16 @@ import 'dart:typed_data';
 
 import 'package:scene3d/src/canvas/earcut.dart';
 import 'package:vector_math/vector_math.dart' show Vector3;
+import 'package:scene3d/scene.dart'
+    show
+        Node,
+        InstancedMeshComponent,
+        TerrainFoliageRecipe,
+        UnskinnedGeometry,
+        PhysicallyBasedMaterial;
+import 'package:scene3d/src/terrain/terrain_foliage.dart'
+    show TerrainFoliageManager;
+import '../bin/downtown_terrain.dart' as terrain;
 import '../bin/traffic.dart';
 
 part 'city_detail.dart';
@@ -34,13 +44,16 @@ class Soup {
   final bounds = <double>[];
   final buf = ByteData(batch * 3 * stride);
   var count = 0;
-  int route = 0;
+  int route = 0, group = 0;
+  final groups = <int>[];
+  bool followsGround = false;
   final lo = Vector3.zero(), hi = Vector3.zero();
   void vertex(Vector3 p, Vector3 n, int tag, {int uv = 0}) {
     if (count == 0) {
       lo.setFrom(p);
       hi.setFrom(p);
     }
+    if ((tag & 15) > 5) followsGround = true;
     final k = count * stride;
     for (var i = 0; i < 3; i++) {
       lo[i] = math.min(lo[i], p[i]);
@@ -72,6 +85,12 @@ class Soup {
       hi.x += math.max(0.0, motion.$1);
       lo.z += math.min(0.0, motion.$2);
       hi.z += math.max(0.0, motion.$2);
+    }
+    groups.add(group);
+    if (followsGround) {
+      // The vertex shader lifts street furniture and vehicles by up to 6.5 m.
+      hi.y += 6.5;
+      followsGround = false;
     }
     final c = (hi + lo) * .5;
     bounds.addAll([c.x, c.y, c.z, (hi - lo).length * .5 + .06]);
@@ -140,6 +159,7 @@ class Sector {
   int buildings = 0;
 }
 
+final lodSpheres = <double>[];
 int imported = 0;
 void building(int id, List<Facet> faces) {
   if (faces.isEmpty) return;
@@ -180,6 +200,16 @@ void building(int id, List<Facet> faces) {
       ? [1, 2, 3][id % 3]
       : [1, 2, 3, 4][id % 4];
   final tag = kind | ((id * 137 & 255) << 8);
+  final simplify = hi.y <= 180 && faces.length > 8;
+  // Never mix two independently fading buildings in one cluster.
+  if (simplify) {
+    lodSpheres.addAll([center.x, center.y, center.z, (hi - lo).length * .5]);
+    for (final soup in [page.fine, page.coarse]) {
+      soup
+        ..flush()
+        ..group = lodSpheres.length ~/ 4;
+    }
+  }
   for (final face in faces) {
     for (final p in face.points) {
       if (p.y <= lo.y + .08 && lo.y < 25 && !face.roof) p.y = 0;
@@ -187,7 +217,7 @@ void building(int id, List<Facet> faces) {
     page.fine.face(face, tag, map: true);
   }
   // Keep the skyline's most prominent landmarks at survey resolution.
-  if (hi.y > 180 || faces.length <= 8) {
+  if (!simplify) {
     for (final f in faces) {
       page.coarse.face(f, tag);
     }
@@ -204,14 +234,24 @@ void building(int id, List<Facet> faces) {
       tops.add(Vector3(p.x, hi.y, p.z));
     }
   }
-  if (tops.length < 3) return;
-  page.coarse.face(Facet(tops, [], true), tag);
-  for (var i = 0; i < tops.length; i++) {
-    final a = tops[i], b = tops[(i + 1) % tops.length];
-    page.coarse.face(
-      Facet([a, b, Vector3(b.x, 0, b.z), Vector3(a.x, 0, a.z)], [], false),
-      tag,
-    );
+  if (tops.length < 3) {
+    for (final f in faces) {
+      page.coarse.face(f, tag);
+    }
+  } else {
+    page.coarse.face(Facet(tops, [], true), tag);
+    for (var i = 0; i < tops.length; i++) {
+      final a = tops[i], b = tops[(i + 1) % tops.length];
+      page.coarse.face(
+        Facet([a, b, Vector3(b.x, 0, b.z), Vector3(a.x, 0, a.z)], [], false),
+        tag,
+      );
+    }
+  }
+  for (final soup in [page.fine, page.coarse]) {
+    soup
+      ..flush()
+      ..group = 0;
   }
 }
 
@@ -335,6 +375,7 @@ Future<void> main(List<String> args) async {
   buildDetail();
   buildHarbor();
   final manifest = <List<int>>[], bounds = <double>[];
+  final groups = <int>[];
   final base = BytesBuilder(copy: false);
   var maxPage = 0;
   for (final entry in tiles.entries) {
@@ -344,6 +385,7 @@ Future<void> main(List<String> args) async {
     final id = manifest.length;
     for (final soup in [page.coarse, page.fine]) {
       soup.flush();
+      groups.addAll(soup.groups);
       final fine = soup == page.fine;
       for (var k = 0; k < soup.bounds.length; k += 4) {
         bounds.addAll(soup.bounds.sublist(k, k + 4));
@@ -368,6 +410,12 @@ Future<void> main(List<String> args) async {
       'tiles': manifest,
       'batch': batch,
     }),
+  );
+  File('${root.path}/groups.bin.gz').writeAsBytesSync(
+    gzip.encode(Uint32List.fromList(groups).buffer.asUint8List()),
+  );
+  File('${root.path}/spheres.bin.gz').writeAsBytesSync(
+    gzip.encode(Float32List.fromList(lodSpheres).buffer.asUint8List()),
   );
   File('${root.path}/bounds.bin.gz').writeAsBytesSync(
     gzip.encode(Float32List.fromList(bounds).buffer.asUint8List()),

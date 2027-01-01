@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' show sin, cos;
+import 'dart:math' show sin, cos, atan;
+import 'package:scene3d/src/render/lod.dart' show lodScreenSize, blendLodLevels;
 import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
@@ -10,6 +11,7 @@ import 'package:zero_scene_gpu/gpu_backend.dart' as gpu;
 
 import 'downtown_material.dart';
 import 'downtown_stats.dart';
+import 'downtown_terrain.dart';
 import 'meshlet_city.dart' show decodeSky;
 import 'traffic.dart';
 
@@ -91,6 +93,41 @@ MeshletCamera downtownCamera(double seconds) {
   );
 }
 
+// The same screen-size and blend functions as Scene's LodSelection, with
+// meshlet page groups taking the place of per-node Geometry objects.
+MetalMeshletLod buildingLod(Uint32List groups, Float32List spheres) {
+  if (spheres.length % 4 != 0 || spheres.any((v) => !v.isFinite)) {
+    throw const FormatException('Invalid building spheres');
+  }
+  final centers = [
+    for (var i = 0; i < spheres.length; i += 4)
+      Vector3(spheres[i], spheres[i + 1], spheres[i + 2]),
+  ];
+  final weights = Float32List(centers.length);
+  return MetalMeshletLod(
+    groups: groups,
+    count: centers.length,
+    coverage: (camera) {
+      // For a rigid view the length of the vertical projection row is cot(fov/2).
+      final fov = 2 * atan(1 / camera.viewProjection.getRow(1).xyz.length);
+      for (var i = 0; i < weights.length; i++) {
+        final size = lodScreenSize(
+          center: centers[i],
+          radius: spheres[i * 4 + 3],
+          cameraPosition: camera.eye,
+          fovRadiansY: fov,
+        );
+        final level = blendLodLevels(size, const [
+          .075,
+          0,
+        ], blendRange: .3).first;
+        weights[i] = level.level == 0 ? level.fade : 0;
+      }
+      return weights;
+    },
+  );
+}
+
 class Downtown {
   Downtown._(this.backend, this.textures, this.renderer);
   final MetalBackend backend;
@@ -126,6 +163,10 @@ class Downtown {
       readPage: (id) => inflate('downtown/$id.bin'),
       triangles: index['batch'] as int,
       pinDetail: !stream,
+      lod: buildingLod(
+        Uint32List.sublistView(await inflate('downtown/groups.bin')),
+        Float32List.sublistView(await inflate('downtown/spheres.bin')),
+      ),
     );
     final ctx = backend.context;
     final sky =
@@ -141,13 +182,23 @@ class Downtown {
             ),
           ),
         );
+    final roofBytes = await inflate('downtown/roofs.bin');
+    final groundBytes = await inflate('downtown/ground.bin');
+    final terrain = DowntownTerrain(groundBytes, roofBytes);
+    final atlas = ctx.createTexture(
+      .devicePrivate,
+      terrainWidth,
+      terrainHeight,
+      format: .r32g32b32a32Float,
+      enableRenderTargetUsage: false,
+    )..overwrite(ByteData.sublistView(terrain.atlas()));
     final roofs = ctx.createTexture(
       .devicePrivate,
       2048,
       2048,
       format: .r8UNormInt,
       enableRenderTargetUsage: false,
-    )..overwrite(ByteData.sublistView(await inflate('downtown/roofs.bin')));
+    )..overwrite(ByteData.sublistView(roofBytes));
     final facades = ctx.createTexture(
       .devicePrivate,
       512,
@@ -182,7 +233,7 @@ class Downtown {
       4096,
       4096,
       enableRenderTargetUsage: false,
-    )..overwrite(ByteData.sublistView(await inflate('downtown/ground.bin')));
+    )..overwrite(ByteData.sublistView(groundBytes));
     final segments = ctx.createTexture(
       .devicePrivate,
       128,
@@ -197,13 +248,28 @@ class Downtown {
       format: .r8UNormInt,
       enableRenderTargetUsage: false,
     )..overwrite(ByteData.sublistView(await inflate('downtown/light.bin')));
-    final textures = [sky, roofs, facades, walls, ground, segments, light];
+    final textures = [
+      sky,
+      roofs,
+      facades,
+      walls,
+      ground,
+      segments,
+      light,
+      atlas,
+    ];
     final renderer = MetalMeshletRenderer(
       backend,
       pages.scene,
       width: width,
       height: height,
       pages: pages,
+      terrain: MetalMeshletTerrain(
+        heights: atlas,
+        maxPatches: terrain.capacity,
+        verticesPerPatch: patchQuads * patchQuads * 6,
+        select: terrain.select,
+      ),
       pageVertexSource: trafficSource,
       surfaceVertices: waterVertices,
       planarReflection: true,
