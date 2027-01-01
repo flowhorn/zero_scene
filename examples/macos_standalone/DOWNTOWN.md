@@ -38,10 +38,10 @@ At 1920 × 1080 on an Apple M1 Pro, three interleaved sweeps produced 1,200 time
 
 | Mode | Mean GPU ms | p95 GPU ms | Park mean GPU ms | Rest of flight mean GPU ms |
 | --- | ---: | ---: | ---: | ---: |
-| Baked trees and ground | 9.822 | 13.702 | 8.528 | 9.966 |
-| Animated vegetation and refined paths | 10.296 | 14.252 | 11.625 | 10.148 |
+| Baked trees and ground | 11.074 | 17.858 | 9.441 | 11.256 |
+| Animated vegetation and refined paths | 11.463 | 17.279 | 13.112 | 11.280 |
 
-The extra GPU cost averaged 0.458, 0.471 and 0.493 ms in the successive sweeps. The 7–11 s segment accounts for most of the increase. Both modes drew the same mean number of main-view meshlet clusters (6,075). Use `--no-vegetation` in the interactive demo to check the baked version.
+The extra GPU cost averaged 0.206, 0.238 and 0.720 ms in the successive sweeps. The 7–11 s segment accounts for most of the increase. Both modes saw outliers during concurrent builds, so the small difference in p95 is inconclusive. Both modes drew the same mean number of main-view meshlet clusters (6,075). Use `--no-vegetation` in the interactive demo to check the baked version.
 
 ## Apple M1 Pro results before the park detour
 

@@ -7,8 +7,8 @@ import 'downtown_terrain.dart';
 import 'park_grass.dart';
 import 'traffic.dart' show flightSeconds;
 
-// One jittered field per two-metre terrain cell. The lower density grid
-// reuses the first root of every third row and column of the fine field.
+// Each coarse cell keeps one randomly selected fine root. The remaining
+// roots fade independently before the patch changes its strip count.
 StrandSet _lawn(int n, int segments, double width) => grassField(
   StrandGrid(columns: n, rows: n, x: -1, z: -1, width: 2, depth: 2),
   segments,
@@ -95,11 +95,9 @@ MetalMeshletFoliage downtownFoliage(
 const parkWind =
     '''
 #define PARK_WIND 1
+$meadowNoise
 float2 windAt(float2 p,float seconds){
-  float t=seconds*(6.28318530718/$flightSeconds.);
-  float a=dot(p,float2(.81,.37))-12*t;
-  float gust=.5+.5*sin(a+.7*sin(.73*p.y-6*t));
-  return float2(.14+.72*gust*gust+.10*sin(a*3+12*t),.30*cos(.92*p.y+17*t));
+  return 2.*meadowGust(p,seconds*(6.28318530718/$flightSeconds.));
 }
 ''';
 
@@ -119,7 +117,7 @@ constant uint leavesPerBranch=${_leaves}u;
 struct PlantVertex { float4 clip [[position]]; float3 world; float3 color; float2 spray; };
 
 int foliageBand(FoliagePatch patch,float d,bool mirror) {
-  if(patch.data.x==0)return d>42?-1:(d<11&&!mirror?0:1);
+  if(patch.data.x==0)return d>42?-1:(d<12&&!mirror?0:1);
   return d>104?-1:(d<39&&!mirror?2:3);
 }
 uint mixSeed(uint x) {
@@ -137,34 +135,45 @@ PlantVertex plant(float3 p,float3 color,constant Frame& frame,bool mirror){
 PlantVertex lawn(uint v,uint i,uint band,uint id,FoliagePatch patch,
     texture2d<float> heights,constant Frame& frame,bool mirror){
   StrandField field=meadow[band];
-  uint scale=meadow[0].columns/field.columns;
-  uint2 cell=uint2(i%field.columns,i/field.columns)*scale;
-  uint seed=mixSeed(id)+field.firstSeed+cell.y*meadow[0].columns+cell.x;
+  uint scale=meadow[0].columns/meadow[1].columns;
+  uint coarse=i%stripCount[1], layer=i/stripCount[1];
+  uint2 block=uint2(coarse%meadow[1].columns,coarse/meadow[1].columns);
+  uint key=mixSeed(id*stripCount[1]+coarse);
+  uint slot=(key%(scale*scale)+layer)%(scale*scale);
+  uint2 cell=block*scale+uint2(slot%scale,slot/scale);
+  uint seed=mixSeed(key+layer*0x9e3779b9u+field.firstSeed);
   float2 jitter=float2(randomRoot(seed*7+1),randomRoot(seed*7+2));
-  float2 offset=(float2(cell)+jitter)*meadow[0].spacing;
+  // Allow neighboring roots to bunch up. Wrap at patch edges instead of
+  // clamping, which would form a line of blades on the two-metre seams.
+  float2 offset=2.*fract((float2(cell)+1.62*jitter-.31)*meadow[0].spacing*.5);
   uint2 sub=uint2(offset*2);
   float2 p=patch.sphere.xz+field.origin+offset;
   uint bit=1u<<(4*sub.y+sub.x);
   bool valid=(uint(patch.data.z)&bit)!=0 ? !onWalk(p) : (uint(patch.data.y)&bit)!=0;
   if(!valid)return {float4(2,2,2,1),float3(0),float3(0),float2(0)};
-  float d=distance(frame.eyeTime.xyz,patch.sphere.xyz);
-  bool retained=all(cell%uint2(3)==uint2(0));
-  float blend=mirror?1.:smoothstep(6.,11.,d);
-  float fade=(1.-smoothstep(26.,42.,d))*(retained?1.:1.-blend);
   float y=heights.sample(bilinear,terrainUV(p,heights),level(0)).r;
+  float d=distance(frame.eyeTime.xyz,float3(p.x,y,p.y));
+  bool retained=layer==0;
+  float rank=randomRoot(seed+931u);
+  float blend=mirror?1.:smoothstep(4.5,10.,d);
+  float fade=(1.-smoothstep(23.+6.*rank,38.+2.*rank,d))*
+             (retained?1.:1.-smoothstep(4.+3.*rank,7.+3.*rank,d));
   float2 axis=heading(2*pi*randomRoot(seed*7+3));
   float hue=randomRoot(seed*7+5);
-  float tuft=.5+.5*sin(5*p.x+sin(7*p.y))*cos(4*p.y+p.x);
-  float h=(.088+.117*randomRoot(seed*7+4)+.083*tuft)*fade;
+  float3 growth=grassVariation(p);
+  float tuft=.34*growth.x+.43*growth.y+.23*growth.z;
+  float lush=smoothstep(.15,.83,tuft);
+  float h=(.052+.124*randomRoot(seed*7+4)+.126*lush)*fade;
   float f=float(v/2)*field.stepSize;
-  float2 bend=axis*(.18+.41*hue)+.51*windAt(p,frame.eyeTime.w);
+  float2 bend=axis*(.18+.46*hue)+.42*windAt(p,frame.eyeTime.w)
+      +.22*heading(2*pi*(growth.y+.24*growth.z));
   float radius=retained?mix(meadow[0].radius,meadow[1].radius,blend):field.radius;
   float side=(v&1?1.:-1.)*radius*(.7+.6*randomRoot(seed*7+6));
   float2 q=p+h*f*(f*bend+field.lean*axis)
       +side*(1.-field.taper*pow(f,field.taperPower))*float2(-axis.y,axis.x);
   y+=h*f*(1.-field.shortening*dot(bend,bend)*f*f)-.019;
-  float3 pigment=mix(field.colorA,field.colorB,.26+.36*hue+.28*tuft);
-  float3 color=pigment*float3(.33,.31,.23)*(.23+.81*f)*(.76+.3*tuft);
+  float3 pigment=mix(field.colorA,field.colorB,.09+.36*hue+.31*growth.x+.13*growth.z);
+  float3 color=pigment*float3(.33,.31,.23)*(.23+.81*f)*(.66+.55*lush);
   return plant(float3(q.x,y,q.y),color,frame,mirror);
 }
 PlantVertex canopy(uint v,uint i,uint band,uint id,FoliagePatch patch,

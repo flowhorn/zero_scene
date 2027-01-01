@@ -35,11 +35,8 @@ float dapples(float2 p, float t) {
               +.42*sin(q.x*10+sin(q.y*13))+.33*cos(q.y*18+q.x*5);
   return smoothstep(-1.08,.22,shade+.38);
 }
-float2 breeze(float2 p, float t) {
-  float a = dot(p,float2(2.1,1.35))-15*t;
-  float gust = .5+.5*sin(a+.7*sin(p.y*3-6*t));
-  return float2(.09+.26*gust*gust+.044*sin(a*3.+12*t), .08*cos(4*p.y+t*17.));
-}
+float3 grassVariation(float2 p);
+float2 meadowGust(float2 p,float t);
 
 fragment float4 backdrop(Screen s [[stage_in]], texture2d<float> skyline [[texture(0)]]) {
   float3 c = skyline.sample(linearEdge,s.uv).rgb;
@@ -68,13 +65,14 @@ Sprig blade(uint v, uint i, constant View& view, StrandField field) {
   float t = view.eyeTime.w*tau/40.;
   float a = tau*rand01(seed*7+3);
   float r = rand01(seed*7+4), hue = rand01(seed*7+5);
-  float tuft = sin(17*p.x+4*sin(3*p.y)) * cos(13*p.y+sin(11*p.x));
-  float patch = .5+.5*sin(4*p.x+cos(6*p.y))*sin(7*p.y+p.x);
+  float3 growth=grassVariation(p);
+  float tuft = 2.*growth.z-1.;
+  float patch = .6*growth.x+.4*growth.y;
   float h = (.067+.081*r+.037*patch+.023*tuft)*(1.+.42*step(.96,r));
   float fraction = float(v/2) * field.stepSize;
   float side = (v&1) ? 1. : -1.;
   float2 axis = direction(a);
-  float2 bend = axis*(.18+.45*hue)+breeze(p,t)+.12*direction(6*p.x+3*p.y);
+  float2 bend = axis*(.18+.45*hue)+meadowGust(p,t)+.16*direction(tau*growth.y);
   float2 across = float2(-axis.y,axis.x);
 #ifdef PARK_PUPPY
   // Press the nearest blades away from the paws. Elongate the moving
@@ -129,7 +127,7 @@ vertex Sprig flowers(uint v [[vertex_id]],uint i [[instance_id]],constant View& 
   if (id==5) root=float2(.29,-.24);
   float h = .15+.15*rand01(id*9+3);
   float size = .018+.016*rand01(id*9+4);
-  float2 lean = .26*direction(tau*rand01(id*9+5))+breeze(root,t);
+  float2 lean = .26*direction(tau*rand01(id*9+5))+meadowGust(root,t);
   // Taller seed heads catch the light above the green blades.
   bool seedHead = id>5 && group%5==1;
   if (seedHead) h *= 1.32;
