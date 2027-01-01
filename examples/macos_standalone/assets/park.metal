@@ -49,31 +49,40 @@ fragment float4 backdrop(Screen s [[stage_in]], texture2d<float> skyline [[textu
   return float4(c,.93);
 }
 
-Sprig blade(uint v, uint i, constant View& view, bool farField) {
-  uint seed = i + (farField ? 301219u : 0u);
+// The adapter in park_grass.dart specializes one entry per StrandSet.
+// Match StrandGrid.rootAt and StrandSet.sample without a per-blade buffer.
+struct StrandField {
+  uint columns, firstSeed;
+  float2 origin, spacing;
+  float stepSize, radius, taper, taperPower;
+  float lean, shortening;
+  float3 colorA, colorB;
+};
+
+Sprig blade(uint v, uint i, constant View& view, StrandField field) {
+  uint seed = i + field.firstSeed;
   float2 jitter = float2(rand01(seed*7+1),rand01(seed*7+2));
-  float2 grid = farField ? float2(i%480,i/480) : float2(i%560,i/560);
-  float2 p = farField ? (grid+jitter)*float2(18./480,7./240)-float2(10,10)
-                      : (grid+jitter)*float2(9./560,5./360)-float2(5,3);
+  float2 grid = float2(i%field.columns,i/field.columns);
+  float2 p = (grid+jitter)*field.spacing+field.origin;
   float t = view.eyeTime.w*tau/40.;
   float a = tau*rand01(seed*7+3);
   float r = rand01(seed*7+4), hue = rand01(seed*7+5);
   float tuft = sin(17*p.x+4*sin(3*p.y)) * cos(13*p.y+sin(11*p.x));
   float patch = .5+.5*sin(4*p.x+cos(6*p.y))*sin(7*p.y+p.x);
   float h = (.067+.081*r+.037*patch+.023*tuft)*(1.+.42*step(.96,r));
-  float fraction = float(v/2) * (farField ? .5 : .25);
+  float fraction = float(v/2) * field.stepSize;
   float side = (v&1) ? 1. : -1.;
   float2 axis = direction(a);
   float2 bend = axis*(.18+.45*hue)+breeze(p,t)+.12*direction(6*p.x+3*p.y);
   float2 across = float2(-axis.y,axis.x);
-  float width = (farField ? .013 : .0039)*(.7+.6*rand01(seed*7+6));
-  float2 xz = p + h*fraction*(fraction*bend+.09*axis)
-               + side*width*(1.-.98*pow(fraction,1.65))*across;
-  float y = h*fraction*(1.-.26*dot(bend,bend)*fraction*fraction);
+  float width = field.radius*(.7+.6*rand01(seed*7+6));
+  float2 xz = p + h*fraction*(fraction*bend+field.lean*axis)
+               + side*width*(1.-field.taper*pow(fraction,field.taperPower))*across;
+  float y = h*fraction*(1.-field.shortening*dot(bend,bend)*fraction*fraction);
   float4 clip = view.vp*float4(xz.x,y,xz.y,1);
   // Translucent yellow-green tips, blue-green shade at the roots. Neighbouring
   // blades vary in pigment and share the same moving pools of sunlight.
-  float3 leaf = mix(float3(.052,.31,.16), float3(.535,.72,.155), .52*hue+.28*patch+.2*r);
+  float3 leaf = mix(field.colorA,field.colorB, .52*hue+.28*patch+.2*r);
   float light = dapples(p,t);
   float facing = abs(dot(axis,float2(.45,.89)));
   float sheen = pow(saturate(.6*axis.x+.8*axis.y),12.)*light;
@@ -84,12 +93,6 @@ Sprig blade(uint v, uint i, constant View& view, bool farField) {
   color += float3(.16,.109,.032)*light*fraction*fraction;
   color += float3(.026,.06,.044)*(1.-fraction);
   return {clip,color,float2(side,fraction),sheen};
-}
-vertex Sprig nearGrass(uint v [[vertex_id]],uint i [[instance_id]],constant View& view [[buffer(0)]]) {
-  return blade(v,i,view,false);
-}
-vertex Sprig farGrass(uint v [[vertex_id]],uint i [[instance_id]],constant View& view [[buffer(0)]]) {
-  return blade(v,i,view,true);
 }
 
 // Each flower uses one stem, a pair of tapered leaves, twelve individually

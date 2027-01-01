@@ -1,0 +1,43 @@
+# scene_groom
+
+This experimental Dart package describes procedural strands. It has no
+runtime dependencies. The first use is the [riverside meadow](../../examples/macos_standalone/PARK.md).
+
+A `StrandGrid` places one root in each cell of a local XZ rectangle. The
+row-major index plus `firstSeed` identifies that strand across frames. A
+`StrandSet` pairs those roots with a shared profile for tapered ribbons.
+The caller supplies length, heading, bend, radius scale and pigment at
+sampling time. Each segment adds a pair of vertices to the strip.
+
+```dart
+import 'package:scene_groom/scene_groom.dart';
+
+void main() {
+  final field = StrandSet(
+    roots: StrandGrid(columns: 32, rows: 32, x: 0, z: 0, width: 1, depth: 1),
+    segments: 4,
+    rootRadius: .004,
+    tipRatio: .02,
+    taperPower: 1.65,
+    lean: .09,
+    shortening: .26,
+    colorA: (.052, .31, .16),
+    colorB: (.535, .72, .155),
+  );
+  final tip = field.sample(7, field.segments, length: .15, bend: (.3, .1));
+  print((tip.x, tip.y, tip.z, tip.radius));
+}
+```
+
+Use `rootAt` and `sample` for random access, tests and reference geometry.
+For culling, call `bounds` with limits that include wind and width variation.
+The [park adapter](../../examples/macos_standalone/bin/park_grass.dart)
+specializes the Metal shader at layer creation. The GPU evaluates the same
+profile from vertex and instance IDs. The park owns its wind, lighting,
+height distribution and choice of near and far fields.
+
+The current root source is a flat grid. Mesh attachment, authored guides,
+fur simulation and a Flutter GPU renderer remain future work.
+
+Run `dart pub get` and `dart test` here to check the strand math. Use
+`dart test -p node` to check the seed sequence on JavaScript as well.

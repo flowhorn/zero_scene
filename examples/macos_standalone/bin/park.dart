@@ -10,6 +10,7 @@ import 'package:zero_scene_gpu/gpu_backend.dart' as gpu;
 
 import 'downtown.dart';
 import 'downtown_stats.dart';
+import 'park_grass.dart';
 
 // An illustrative riverside lawn opposite Lower Manhattan, above the waves.
 // Use a local frame for the grass so its millimetre-wide tips stay stable.
@@ -53,10 +54,14 @@ Future<MetalStrandLayer> meadow(
     backend,
     width,
     height,
-    source: utf8.decode(Uint8List.sublistView(source)),
-    batches: const [
-      (vertex: 'nearGrass', vertices: 10, count: 560 * 360),
-      (vertex: 'farGrass', vertices: 6, count: 480 * 240),
+    source: utf8.decode(Uint8List.sublistView(source)) + parkGrassShader,
+    batches: [
+      for (final entry in parkGrass.entries)
+        (
+          vertex: entry.key,
+          vertices: entry.value.verticesPerStrip,
+          count: entry.value.count,
+        ),
       // Each of the 24 curves has 20 rings of quads. The final 16
       // split four ways three times, with 32 leaves per terminal shoot.
       (vertex: 'branches', vertices: 42, count: 24 * 20),

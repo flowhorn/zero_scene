@@ -26,9 +26,15 @@ The park uses local coordinates in metres so the blades stay stable as
 the camera moves. The foreground owns its depth buffer and sits entirely
 in front of the city.
 
-[The park shader](assets/park.metal) grows the meadow from deterministic
-seeds. The near field uses four segments per blade and the far field uses
-two. Each blade bends from a fixed root. Flowers share the wind, with a
+[The grass settings](bin/park_grass.dart) define two fields using the
+optional [scene_groom](../../packages/scene_groom) package. The near field
+has 201,600 blades with four segments each. The far field has 115,200
+broader blades with two segments each. Each field supplies both the draw
+counts and the constants for its Metal vertex function.
+
+[The park shader](assets/park.metal) evaluates each blade from its stable
+root and the current wind. The renderer still issues two instanced grass
+draws with no per-frame strand uploads. Flowers share the wind, with a
 separate stem, leaves, petals and pollen disk.
 
 The elm uses curved, tapered limbs with a flared root. Procedural bark

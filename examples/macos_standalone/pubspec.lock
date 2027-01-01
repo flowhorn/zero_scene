@@ -334,6 +334,13 @@ packages:
       relative: true
     source: path
     version: "0.25.3"
+  scene_groom:
+    dependency: "direct main"
+    description:
+      path: "../../packages/scene_groom"
+      relative: true
+    source: path
+    version: "0.0.0"
   scene_metal:
     dependency: "direct main"
     description:

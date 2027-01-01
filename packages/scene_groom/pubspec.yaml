@@ -1,0 +1,8 @@
+name: scene_groom
+description: Procedural strand data and sampling for Scene, in pure Dart.
+publish_to: none
+environment:
+  sdk: ^3.10.0
+dev_dependencies:
+  lints: ^5.1.0
+  test: ^1.25.15

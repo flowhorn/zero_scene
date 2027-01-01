@@ -14,6 +14,8 @@ dependencies:
     path: ../../third_party/flutter_scene/packages/scene_core
   scene3d:
     path: ../../packages/scene3d
+  scene_groom:
+    path: ../../packages/scene_groom
   scene_metal:
     path: ../../packages/scene_metal
   image: ^4.5.0

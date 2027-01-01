@@ -9,8 +9,25 @@ import 'package:test/test.dart';
 
 import '../bin/downtown.dart' show flightSeconds;
 import '../bin/park.dart';
+import '../bin/park_grass.dart';
 
 void main() {
+  test(
+    'the two lawn fields meet at the seam and keep the original draw budget',
+    () {
+      final near = parkGrass['nearGrass']!;
+      final far = parkGrass['farGrass']!;
+      expect(far.roots.z + far.roots.depth, near.roots.z);
+      expect(
+        far.roots.firstSeed,
+        greaterThanOrEqualTo(near.roots.firstSeed + near.count),
+      );
+      expect((near.count, near.verticesPerStrip), (201600, 10));
+      expect((far.count, far.verticesPerStrip), (115200, 6));
+      expect(far.rootRadius, greaterThan(near.rootRadius));
+    },
+  );
+
   test('the camera loops continuously above the lawn', () {
     for (var i = 0; i < flightSeconds; i++) {
       final camera = parkCamera(i.toDouble());
