@@ -1,0 +1,22 @@
+name: scene_audio_soloud
+description: Plays Scene audio through SoLoud on the Dart VM, without Flutter.
+publish_to: none
+environment:
+  sdk: ^3.12.0
+dependencies:
+  scene_audio:
+    path: ../scene_audio
+  scene3d:
+    path: ../scene3d
+  termui_audio: ^0.11.0
+dev_dependencies:
+  lints: ^5.1.0
+  test: ^1.25.15
+
+dependency_overrides:
+  scene:
+    path: ../../third_party/flutter_scene/packages/scene
+  scene_core:
+    path: ../../third_party/flutter_scene/packages/scene_core
+  scene_text:
+    path: ../../third_party/flutter_scene/packages/scene_text

@@ -12,6 +12,15 @@ const trafficMotion = [
 ];
 const ferryRoute = 5;
 
+/// How far along its route a vehicle is, from 0 to 1, as in the shader below.
+/// [seconds] is the clock of the city camera.
+double trafficProgress(int route, double seconds) {
+  final (_, _, from, to) = trafficMotion[route - 1];
+  final start = route == ferryRoute ? from : -riverSeconds;
+  final clock = start + (seconds - start) % flightSeconds;
+  return ((clock - from) / (to - from)).clamp(0.0, 1.0);
+}
+
 final trafficSource =
     '''
 constant float flightDuration = $flightSeconds.;

@@ -8,7 +8,7 @@ AppKit integration. Scene owns the rendering pipeline.
 
 ## Run
 
-Use Apple Silicon macOS 14 or newer with Xcode selected and a
+Use Apple Silicon macOS 14 or newer with Xcode selected, CMake and a
 standalone Dart SDK. No Flutter SDK, Flutter CLI, custom VM build or
 `impellerc` is needed to run the example. The tested setup used an M1 Pro,
 macOS 27, Xcode 27 and Dart 3.14.5. The generated Apple bindings reference
@@ -42,6 +42,11 @@ Dart draws the final pass directly into a Metal drawable. The app includes
 the [packaged shaders](../../packages/scene_metal/assets/macos) and compiles
 them through Metal on demand. Headless mode uses the installed Dart VM
 and skips the Flutter Zero download.
+
+## Sound
+
+The park and the downtown flight play [generated sound](SOUND.md). Add
+`--no-sound` to turn it off or `--volume=0.5` to lower it.
 
 ## Riverside park
 

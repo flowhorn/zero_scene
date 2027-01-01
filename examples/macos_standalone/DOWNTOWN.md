@@ -11,6 +11,8 @@ The benchmark warms each pipeline, then rotates the order at each of 400 positio
 
 The renderer waits for each offscreen frame to finish before starting the next. GPU time comes from Metal command buffers. Encode time ends when the Dart draw call returns its future. Serial time includes the wait for GPU completion. None of these measure onscreen FPS. A separate untimed pass counts compacted mesh clusters for the main camera. With Hi-Z disabled the main and reflection draws share a combined visibility list. With Hi-Z enabled the main list also excludes clusters visible only in the reflection. The depth pass still processes the combined list.
 
+The flight plays [generated sound](SOUND.md) during live profiles too. Add `--no-sound` to measure without it.
+
 ## Experiments
 
 Use `--baseline` for the preceding terrain renderer. Add any flag to that baseline to isolate one change. `--all-optimizations` enables all five. Prefix a flag with `no-` to turn it off. Saved live profiles record the chosen options for playback. Older profiles use the original CPU selector.
