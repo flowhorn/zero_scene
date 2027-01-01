@@ -14,6 +14,7 @@ import '../bin/downtown_foliage.dart';
 import '../bin/downtown_stats.dart';
 import '../bin/downtown_terrain.dart';
 import '../bin/traffic.dart';
+import '../tool/build_lidar.dart' as survey;
 
 void main() {
   late final backend = installMetal(
@@ -144,9 +145,15 @@ void main() {
   test(
     'terrain shares borders, excludes the river and refines nearby ground',
     () {
-      final land = DowntownTerrain(asset('ground'), asset('roofs'));
+      final land = DowntownTerrain(
+        asset('ground'),
+        asset('roofs'),
+        Uint16List.sublistView(asset('elevation')),
+      );
       final data = land.component;
       expect(land.regions.length, 48);
+      expect(data.heightAt(260, 336), closeTo(3.07, .03));
+      expect(land.regions.any((s) => s.region.maxHeight > 10), isTrue);
       expect(data.heightAt(100, 300), isNull);
       expect(data.heightAt(100, 258), closeTo(0, .01));
       expect(data.heightAt(100, 0), greaterThan(1));
@@ -156,7 +163,7 @@ void main() {
       var grass = 0;
       for (final s in land.regions) {
         final r = s.region;
-        expect(r.maxHeight, lessThan(6.5));
+        expect(r.maxHeight, lessThanOrEqualTo(maxElevation));
         for (var i = 0; i < 129; i++) {
           for (final v in [i, i * 129, i * 129 + 128, 128 * 129 + i]) {
             final x = (r.coord.x + 4) * 128 + v % 129;
@@ -325,9 +332,31 @@ void main() {
       );
     },
   );
-  test('park roots respect paths, terrain height and the tree census', () {
+  test('survey aligns with CityGML and rejects truncated inputs', () {
+    final (x, z) = survey.local(583352.6466784091, 4507366.360675876);
+    expect(x, closeTo(0, .001));
+    expect(z, closeTo(0, .001));
+    // One thousand US survey feet east of the scene origin.
+    final (eastX, eastZ) = survey.local(583657.33246533, 4507369.82975728);
+    expect(eastX, closeTo(-87.48, .01));
+    expect(eastZ, closeTo(-292.0, .01));
+    final dir = Directory.systemTemp.createTempSync('downtown-las-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/short.las')..writeAsBytesSync([0]);
+    expect(() => survey.accumulate(file, Uint8List(0)), throwsFormatException);
+    expect(() => survey.coverGrid(Uint8List(0)), throwsFormatException);
+  });
+
+  test('park roots respect surveyed vegetation, paths and terrain', () {
+    final cover = asset('cover'), crowns = asset('crowns');
+    expect(cover.length, 4096 * 3072);
+    expect(crowns.length, 2048 * 1536);
     final streets = asset('ground'), roofs = asset('roofs');
-    final land = DowntownTerrain(streets, roofs);
+    final land = DowntownTerrain(
+      streets,
+      roofs,
+      Uint16List.sublistView(asset('elevation')),
+    );
     final trees = Float32List.sublistView(asset('trees'));
     final field = downtownFoliage(land.atlas(), streets, roofs, trees);
     expect(field.bands.length, 4);
@@ -343,6 +372,15 @@ void main() {
             trees[4 * count + 2] != p[i + 4]) {
           fail('Tree anchor does not match the mesh at $x, $z');
         }
+        // A census trunk can be two metres from the chosen crown centre.
+        final k = (z.floor() + 1024) * 2048 + x.floor() + 1024;
+        int support = 0;
+        for (int dz = -3; dz <= 3; dz++) {
+          for (int dx = -3; dx <= 3; dx++) {
+            if (crowns[k + dz * 2048 + dx] > 0) support++;
+          }
+        }
+        if (support < 5) fail('No measured canopy near $x, $z');
         count++;
         continue;
       }
@@ -355,7 +393,9 @@ void main() {
             v = (z.toInt() + 1023) * 2 + j ~/ 4;
         final k = (v * 4096 + u) * 4;
         final rgb = (streets[k] << 16) | (streets[k + 1] << 8) | streets[k + 2];
-        if ((rgb != 0x475432 && rgb != 0x526239) ||
+        final category = cover[v * 4096 + u];
+        if ((category != 1 && category != 2) ||
+            (rgb != 0x475432 && rgb != 0x526239) ||
             roofs[(v ~/ 2) * 2048 + u ~/ 2] != 0 ||
             v * .5 - 1024 + .5 > bank(u * .5 - 1024)) {
           fail('Invalid blade root at $u, $v');

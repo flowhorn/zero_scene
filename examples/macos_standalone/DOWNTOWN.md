@@ -30,7 +30,17 @@ dart run bin/main.dart --downtown --stats --all-optimizations --no-hi-z
 
 Rebuild `simple.bin.gz` with the [existing CityGML conversion](assets/SOURCES.md). The benchmark also exercises two combinations. `withoutHiZ` runs the first four changes together. `balanced` uses GPU selection, narrower fades and material LOD.
 
-## Waterfront vegetation
+## LiDAR flight on the display
+
+```sh
+dart run bin/main.dart --downtown --stats --preview --profile=build/lidar.json
+```
+
+With the [2017 terrain and vegetation](assets/SOURCES.md#lidar-and-vegetation), one 40-second, 1920 × 1080 flight on an Apple M1 Pro on AC power averaged 69.2 presented FPS. The mean presentation interval was 14.45 ms, the 95th percentile was 25.0 ms and the slowest interval was 70.8 ms. The park segment from 7 to 11 seconds averaged 65.7 FPS. All 89 tiles stayed resident. Four drawable timestamps were missing in the run including warm-up. Other workloads were active on this Mac.
+
+Use the same revision for profiling and replay because the camera and assets changed. A smooth 60 FPS export replays sampled counters independently of video cadence. The earlier offscreen measurements below use a different route and terrain.
+
+## Waterfront vegetation before the LiDAR update
 
 Run `build/flight-bench/bundle/bin/benchmark_downtown build/park-bench --vegetation --images` to compare the original ground and baked trees (`bare`) against wind-driven grass and canopy detail (`planted`). Both modes use all five optimizations and the same new route. `parkGpuMs` averages the four seconds from 7 s up to 11 s. Both cameras select patches independently, with coarser geometry in the reflection. The untimed cluster count covers meshlets only.
 

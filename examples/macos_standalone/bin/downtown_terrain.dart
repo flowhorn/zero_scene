@@ -12,36 +12,35 @@ const patchQuads = kTerrainPatchQuads;
 const terrainRange = 160.0, morphStart = .7;
 
 // World metres, matching the retaining walls in harbor.dart.
+const maxElevation = 40.0;
 double bank(double x) => x < 0
-    ? 423
+    ? math.min(456.0, 375 - .15 * x)
     : x < 216
     ? 258
-    : 377 - math.max(0.0, x - 550) * .20;
+    : 380 - .12 * x;
 
 double _ease(double x) {
   final t = x.clamp(0.0, 1.0);
   return t * t * (3 - 2 * t);
 }
 
-// Illustrative grade, not a DEM. Keep the entire quay level, including the
-// two north/south walls of the inlet. Ease to the outer background plane.
-double _grade(double x, double z, double inland) {
-  if (inland < 0) return 0;
+// Feather the survey into the simplified quay and outer background.
+double _grade(double x, double z, double inland, double elevation) {
+  if (inland <= 0) return 0;
   final dx = math.max(0.0, math.max(-x, x - 216));
   final dz = math.max(0.0, 258 - z);
   final shore = math.min(inland, math.sqrt(dx * dx + dz * dz));
-  final edge = _ease((1024 - math.max(x.abs(), z.abs())) / 90);
-  final ridge =
-      3.2 + 1.25 * math.sin(.008 * x - .004 * z) + .75 * math.cos(.013 * z);
-  final lawn = .48 * math.sin(x * .071 + z * .044) * math.cos(.084 * z);
-  return edge *
-      (.82 * _ease(shore / 12) +
-          _ease(shore / 125) * ridge +
-          lawn * _ease(shore / 24) * (1 - _ease((shore - 65) / 60)));
+  return elevation *
+      _ease(shore / 9) *
+      _ease((1024 - math.max(x.abs(), z.abs())) / 36);
 }
 
 final class DowntownTerrain {
-  DowntownTerrain(Uint8List ground, Uint8List roofs) {
+  DowntownTerrain(Uint8List ground, Uint8List roofs, Uint16List elevation) {
+    if (elevation.length != terrainWidth * terrainHeight ||
+        elevation.any((v) => v > maxElevation * 100)) {
+      throw const FormatException('Invalid LiDAR DEM');
+    }
     final data = component.data;
     final settings = TerrainLodSettings(
       baseRange: component.lodBaseRange,
@@ -64,7 +63,13 @@ final class DowntownTerrain {
                 roofs[v * 2048 + u] == 0 &&
                 (rgb == 0x475432 || rgb == 0x526239);
             final i = row * 129 + col;
-            h[i] = _grade(x.toDouble(), z.toDouble(), inland);
+            h[i] = _grade(
+              x.toDouble(),
+              z.toDouble(),
+              inland,
+              elevation[((z + 1024) ~/ 2) * terrainWidth + (x + 1024) ~/ 2] *
+                  .01,
+            );
             control[i] = encodeControl(base: grass ? 1 : 0, hole: inland < 0);
           }
         }

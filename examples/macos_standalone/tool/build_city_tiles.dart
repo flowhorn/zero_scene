@@ -6,15 +6,6 @@ import 'dart:typed_data';
 
 import 'package:scene3d/src/canvas/earcut.dart';
 import 'package:vector_math/vector_math.dart' show Vector3;
-import 'package:scene3d/scene.dart'
-    show
-        Node,
-        InstancedMeshComponent,
-        TerrainFoliageRecipe,
-        UnskinnedGeometry,
-        PhysicallyBasedMaterial;
-import 'package:scene3d/src/terrain/terrain_foliage.dart'
-    show TerrainFoliageManager;
 import '../bin/downtown_terrain.dart' as terrain;
 import '../bin/traffic.dart';
 
@@ -88,8 +79,8 @@ class Soup {
     }
     groups.add(group);
     if (followsGround) {
-      // The vertex shader lifts street furniture and vehicles by up to 6.5 m.
-      hi.y += 6.5;
+      // Bound the complete NAVD88 elevation range in the terrain atlas.
+      hi.y += terrain.maxElevation;
       followsGround = false;
     }
     final c = (hi + lo) * .5;

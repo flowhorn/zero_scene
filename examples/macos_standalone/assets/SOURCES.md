@@ -10,7 +10,7 @@ From the example directory, run `dart tool/build_manhattan.dart` to refresh from
 
 ## Downtown geometry
 
-The [harbor generator](../tool/harbor.dart) adds an original ferry, marina, sailboats, seawalls and landscaping. These are illustrative additions to the simplified shoreline.
+The [harbor generator](../tool/harbor.dart) adds an original ferry, marina, sailboats, seawalls and landscaping. The marina and seawalls follow a simplified shoreline.
 
 The [NYC 3-D Building Model](https://data.cityofnewyork.us/d/tnru-abg2) provides the building surfaces, via [GeoRocket's enhanced CityGML](https://github.com/georocket/new-york-city-model-enhanced). The survey dates from 2014. This visualization uses the mesh geometry and building identifiers. Nine approximate towers based on the separate footprint dataset fill newer construction sites. The streets and landscaping are illustrative.
 
@@ -18,11 +18,25 @@ To regenerate `downtown/`, download [DA12, version 20v5](https://github.com/geor
 
 ## Streets and trees
 
-`streets.json.gz` contains a local subset of [NYC Street Centerline (CSCL)](https://data.cityofnewyork.us/d/inkn-q76z) from the City of New York Office of Technology and Innovation and [2015 Street Tree Census](https://data.cityofnewyork.us/d/uvpi-gqnh) from NYC Parks and its volunteers. The 882 centerline records supply paths and road attributes. The 2,029 tree records supply positions and trunk diameters. The builder skips occupied locations, supplements plaza greenery and approximates tree shape. It generates crossings, parking, vehicles, lighting, the memorial plaza and landscaping for this illustration. The motion paths are scripted.
+`streets.json.gz` contains a local subset of [NYC Street Centerline (CSCL)](https://data.cityofnewyork.us/d/inkn-q76z) from the City of New York Office of Technology and Innovation and [2015 Street Tree Census](https://data.cityofnewyork.us/d/uvpi-gqnh) from NYC Parks and its volunteers. The 882 centerline records supply paths and road attributes. The 2,029 tree records supply positions and trunk diameters. The builder filters trunk locations using canopy measurements and approximates tree shape. It generates crossings, parking, vehicles, lighting, the memorial plaza and landscaping for this illustration. The motion paths are scripted.
 
-The CityGML conversion also writes `downtown/trees.bin.gz`. Each little-endian float32 record stores local X, local Z, crown radius and the canopy color seed from the same tree placement used by the mesh tiles. It combines street census locations with the illustrative waterfront planting.
+The CityGML conversion also writes `downtown/trees.bin.gz`. Each little-endian float32 record stores local X, local Z, crown radius and the canopy color seed from the same tree placement used by the mesh tiles. The converter prioritizes census locations with nearby canopy returns, then adds estimated crown centers.
 
 To refresh the snapshot, run `dart tool/build_streets.dart`. For offline conversion, pass a directory containing the corresponding API responses as `streets.json` and `trees.json`. Road and tree positions are in local decimetres. To regenerate tiles with the bundled snapshot, run only the CityGML conversion above. Rebuild the tiles after changing the motion vectors or the direction of sunlight in the ground bake. Changes in the public data can affect the result.
+
+## LiDAR and vegetation
+
+The [2017 NYC topobathymetric survey, NOAA Digital Coast 9306](https://noaa-nos-coastal-lidar-pds.s3.amazonaws.com/laz/geoid18/9306/index.html) supplies the ground and above-ground returns. The [NYC 2017 land cover raster](https://data.cityofnewyork.us/d/he6d-2qns) combines LiDAR, aerial imagery and map data. Class 1 is canopy and class 2 includes grass and shrubs. Both inputs predate some of the buildings in this demo.
+
+The bundled `elevation.bin.gz`, `cover.bin.gz` and `crowns.bin.gz` are sufficient to rebuild the city tiles. To refresh them, run the following from the example directory before rebuilding the CityGML tiles. Use the 14 tile numbers listed in [build_lidar.dart](../tool/build_lidar.dart). Download `20170504_<number>.copc.laz` from NOAA and decompress with LASzip to `las/<number>.las` (LAS 1.4 point format 6, EPSG:6347, NAVD88 metres). Scene's LAS reader consumes uncompressed point records. Use GDAL to crop the NYC raster in EPSG:2263 with its original pixel alignment. The full city raster is very large, so use the archive directly or provide adequate scratch space.
+
+```sh
+gdal_translate -srcwin 127620 140152 18000 18000 -of ENVI -ot Byte \
+  /vsizip/path/to/Land_Cover.zip/Land_Cover/NYC_2017_LiDAR_LandCover.img cover.bin
+dart tool/build_lidar.dart las cover.bin
+```
+
+The converter processed 122,033,679 returns. It averaged 11,688,242 ground-class returns in the crop, interpolated unsampled grid cells and quantized the elevations to centimetres. The rendered heights taper at the quay and outer boundary. For canopy height it compares unclassified returns inside the tree mask with nearby ground. The one-metre crown raster stores heights in 20 cm increments. The half-metre land cover raster also guides lawn placement. Grass beneath overhanging trees is inferred from nearby lawns. The 8,111 rendered trees include 1,388 supported census locations. The rest are estimates from canopy peaks, not individual surveyed trunks. The model is for visualization only.
 
 ## Downtown photography
 

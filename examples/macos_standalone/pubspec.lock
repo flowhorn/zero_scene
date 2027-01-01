@@ -334,6 +334,13 @@ packages:
       relative: true
     source: path
     version: "0.25.3"
+  scene_formats:
+    dependency: "direct dev"
+    description:
+      path: "../../third_party/flutter_scene/packages/scene_formats"
+      relative: true
+    source: path
+    version: "0.1.0"
   scene_formats_groom:
     dependency: "direct main"
     description:

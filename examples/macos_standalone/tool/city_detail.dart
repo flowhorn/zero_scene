@@ -81,10 +81,6 @@ void _pavement() {
               : 0x122126;
         }
       }
-      if ((px < -111 && pz < -423 && px > -334 && pz > -640) ||
-          (px > -148 && px < -75 && pz > -39 && pz < 131)) {
-        color = 0x526239;
-      }
       _paint(i, color);
       _ground[i * 4 + 3] = 255;
     }
@@ -365,39 +361,7 @@ void buildDetail() {
     _park(road);
   }
   _traffic();
-  for (final row in data['trees'] as List) {
-    final r = 1.6 + (row[3] as int).clamp(0, 32) * .114;
-    _plant(Vector3(row[1] / 10, 0, row[2] / 10), r);
-  }
-  // Fill open plazas in the route with small groves, away from curbs.
-  for (int x = 112; x < 431; x += 14) {
-    for (int z = -411; z < -161; z += 13) {
-      final p = Vector3(
-        x + _rng.nextDouble() * 4,
-        0,
-        z + _rng.nextDouble() * 4,
-      );
-      if (_roadDistance[_pixel(_texel(p.x), _texel(p.z))] < 7.8 ||
-          _rng.nextDouble() < .35) {
-        continue;
-      }
-      _plant(p, 2.4 + _rng.nextDouble() * 1.75);
-    }
-  }
-  for (int i = 0; i < 19; i++) {
-    for (int j = 0; j < 12; j++) {
-      final u = 45.0 + 11 * i, v = -126.0 + 11 * j;
-      if ((u - 100).abs() < 37 && (v + 66).abs() < 39 ||
-          (u - 190).abs() < 37 && (v + 66).abs() < 39) {
-        continue;
-      }
-      _plant(
-        Vector3(.975 * u - .222 * v, 0, .222 * u + .975 * v),
-        3 + _rng.nextDouble(),
-      );
-    }
-  }
-  _promenade();
+  _plantSurvey(data['trees'] as List);
   File('${root.path}/trees.bin.gz').writeAsBytesSync(
     gzip.encode(Float32List.fromList(_treeRoots).buffer.asUint8List()),
   );

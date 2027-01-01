@@ -31,10 +31,10 @@ final _route = <(Vector3, double, double)>[
   (Vector3(289, 11, 461), -21, -3),
   // Cross the railing, skim the lawn between the trees, then climb out
   // over the north side of the inlet before rejoining the tower run.
-  (Vector3(258, 5.3, 380), -14, -5),
-  (Vector3(251, 2.65, 358), 2, -7),
-  (Vector3(254, 4.1, 338), -12, 1),
-  (Vector3(240, 22, 319), -31, 16),
+  (Vector3(279, 7, 377), -14, -5),
+  (Vector3(269, 4.85, 343), 2, -7),
+  (Vector3(271, 6.35, 327), -12, 1),
+  (Vector3(261, 27, 315), -31, 16),
   (Vector3(207, 48, 278), -23, 12),
   (Vector3(184, 86, 201), -19, 3),
   (Vector3(119, 86, 82), -8, 6),
@@ -276,7 +276,11 @@ class Downtown {
         );
     final roofBytes = await inflate('downtown/roofs.bin');
     final groundBytes = await inflate('downtown/ground.bin');
-    final terrain = DowntownTerrain(groundBytes, roofBytes);
+    final terrain = DowntownTerrain(
+      groundBytes,
+      roofBytes,
+      Uint16List.sublistView(await inflate('downtown/elevation.bin')),
+    );
     final elevations = terrain.atlas();
     final foliage = vegetation
         ? downtownFoliage(

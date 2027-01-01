@@ -53,29 +53,15 @@ float3 aerial(float3 color,float d,float3 ray){
 }
 // Resolve stripes in the street's local coordinate frame so that even a
 // close pass or a reflection isn't limited to the ground atlas resolution.
-#ifdef PARK_WIND
-float coast(float x);
-// Evaluate the same paths as tool/harbor.dart between atlas texels. Metal's
-// fmod differs from Dart's modulo for negative coordinates, so use fract.
-bool onWalk(float2 p){
-  float d=coast(p.x)-p.y;
-  return d<9 || fract((d+4*sin(p.x*.046))/39.)<4./39.
-    || fract((p.x+.42*d)/69.)<4./69. || fract((p.x-.62*d)/105.)<3./105.;
-}
-#endif
 float3 streetColor(float2 p,float width,constant Textures& t){
   if(max(abs(p.x),abs(p.y))>=1024)return float3(.17,.18,.19);
   float4 tile=t.streets.read(uint2((p+1024)*2));
   float ao=t.streets.sample(bilinear,.5+p/2048,level(0)).a;
-#ifdef PARK_WIND
-  if(tile.r>0 && width<.075){
-    uint3 rgb=uint3(round(tile.rgb*255));
-    if(all(rgb==uint3(71,84,50))||all(rgb==uint3(118,116,117))){
-      float3 path=onWalk(p)?float3(118,116,117):float3(71,84,50);
-      tile.rgb=mix(path/255.,tile.rgb,smoothstep(.04,.075,width));
-    }
+  // Soften the classified edges between paving and lawn at close range.
+  if(tile.r>0 && width<.05 && tile.g>tile.b){
+    float3 adjacent=t.streets.sample(bilinear,.5+p/2048,level(0)).rgb;
+    if(adjacent.r>.2)tile.rgb=mix(tile.rgb,adjacent,.74);
   }
-#endif
   if(tile.r>0)return pow(tile.rgb,float3(2.2))*ao;
   uint slot=uint(round(tile.g*255))*256+uint(round(tile.b*255));
   uint2 address=uint2((slot%64)*2,slot/64);
@@ -115,7 +101,7 @@ float3 streetColor(float2 p,float width,constant Textures& t){
   return mix(blacktop,float3(.614,.61,.565),paint)*ao;
 }
 float coast(float x){
-  return x<0 ? 423 : x<216 ? 258 : 377-max(0.0,x-550)*.20;
+  return x<0 ? min(456.,375.-.15*x) : x<216 ? 258 : 380.-.12*x;
 }
 bool river(float2 p){
   return p.y>coast(p.x) || p.x>1250 || p.y< -1100;

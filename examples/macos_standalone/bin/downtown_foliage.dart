@@ -41,7 +41,7 @@ MetalMeshletFoliage downtownFoliage(
       }
       // Use the half-metre promenade mask inside mixed cells. A single
       // terrain sample would grow grass over narrow paths and curbs.
-      int mask = 0, promenade = 0;
+      int mask = 0;
       for (int j = 0; j < 4; j++) {
         for (int i = 0; i < 4; i++) {
           final u = x * 4 + i, v = z * 4 + j;
@@ -50,12 +50,10 @@ MetalMeshletFoliage downtownFoliage(
               (streets[offset] << 16) |
               (streets[offset + 1] << 8) |
               streets[offset + 2];
-          final waterfront = rgb == 0x475432 || rgb == 0x767475;
-          if ((waterfront || rgb == 0x526239) &&
+          if ((rgb == 0x475432 || rgb == 0x526239) &&
               roofs[(v ~/ 2) * 2048 + u ~/ 2] == 0 &&
               v * .5 - 1024 + .5 <= bank(u * .5 - 1024)) {
-            if (waterfront) promenade |= 1 << (j * 4 + i);
-            if (rgb != 0x767475) mask |= 1 << (j * 4 + i);
+            mask |= 1 << (j * 4 + i);
           }
         }
       }
@@ -68,7 +66,7 @@ MetalMeshletFoliage downtownFoliage(
         2,
         0,
         mask.toDouble(),
-        promenade.toDouble(),
+        0,
         0,
       ]);
     }
@@ -149,7 +147,7 @@ PlantVertex lawn(uint v,uint i,uint band,uint id,FoliagePatch patch,
   uint2 sub=uint2(offset*2);
   float2 p=patch.sphere.xz+field.origin+offset;
   uint bit=1u<<(4*sub.y+sub.x);
-  bool valid=(uint(patch.data.z)&bit)!=0 ? !onWalk(p) : (uint(patch.data.y)&bit)!=0;
+  bool valid=(uint(patch.data.y)&bit)!=0;
   if(!valid)return {float4(2,2,2,1),float3(0),float3(0),float2(0)};
   float y=heights.sample(bilinear,terrainUV(p,heights),level(0)).r;
   float d=distance(frame.eyeTime.xyz,float3(p.x,y,p.y));

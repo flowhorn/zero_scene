@@ -3,65 +3,116 @@ part of 'build_city_tiles.dart';
 // An illustrative marina and esplanade on the demo's simplified waterline.
 double _bank(double x) => terrain.bank(x);
 
-void _promenade() {
-  for (int i = 0; i < _size; i++) {
-    final x = i * .5 - 1024, bank = _bank(x);
-    for (int j = _texel(bank - 125); j <= _texel(bank); j++) {
-      final z = j * .5 - 1024, d = bank - z;
-      final k = _pixel(i, j);
-      if (_roadDistance[k] < 5 || heights[(j ~/ 2) * 2048 + i ~/ 2] > 1) {
-        continue;
-      }
-      final walk =
-          d < 9 ||
-          (d + 4 * math.sin(x * .046)) % 39 < 4 ||
-          (x + .42 * d) % 69 < 4 ||
-          (x - .62 * d) % 105 < 3;
-      _paint(k, walk ? 0x767475 : 0x475432);
-    }
-  }
-  // Use Scene's seeded, slope- and layer-aware scatter. Bake the resulting
-  // transforms into the same detailed tree meshes as the NYC street census.
-  final land = terrain.DowntownTerrain(_ground, heights).component;
-  final root = Node();
-  land.foliage.add(
-    TerrainFoliageRecipe(
-      geometry: UnskinnedGeometry(),
-      material: PhysicallyBasedMaterial(),
-      layer: 1,
-      density: .005,
-      maxSlopeDegrees: 22,
-      minScale: .65,
-      maxScale: 1.42,
-      seed: 7701,
-      cullDistance: 1180,
-    ),
+// The canopy class includes overhanging branches. Retain the census trunk
+// where the scan supports it, then find additional crowns in uncensused parks.
+void _plantSurvey(List census) {
+  Uint8List read(String name) => Uint8List.fromList(
+    gzip.decode(File('${root.path}/$name.bin.gz').readAsBytesSync()),
   );
-  TerrainFoliageManager(land.data, root, land.palette)
-    ..cellSize = 64
-    ..maxBuildsPerUpdate = 4096
-    ..update(land.foliage, Vector3(0, 0, 290));
-  var planted = 0;
-  for (final node in root.children) {
-    final mesh = node.getComponent<InstancedMeshComponent>()?.instancedMesh;
-    if (mesh == null) continue;
-    for (var i = 0; i < mesh.instanceCount; i++) {
-      final transform = mesh.instanceTransformAt(i);
-      final p = transform.getTranslation()
-        ..y = 0; // Ground offset is applied in Metal.
-      final d = _bank(p.x) - p.z;
-      if (d < 10 ||
-          d > 125 ||
-          _roadDistance[_pixel(_texel(p.x), _texel(p.z))] < 5) {
+  final cover = read('cover'), crowns = read('crowns');
+  if (cover.length != 4096 * 3072 || crowns.length != 2048 * 1536) {
+    throw const FormatException('Invalid 2017 land cover or canopy raster');
+  }
+  for (int j = 0; j < 3072; j++) {
+    final z = j * .5 - 1024;
+    for (int i = 0; i < 4096; i++) {
+      final x = i * .5 - 1024, k = _pixel(i, j);
+      if (z > _bank(x) - 2 ||
+          _roadDistance[k] < 4 ||
+          heights[(j ~/ 2) * 2048 + i ~/ 2] != 0) {
         continue;
       }
-      final before = _trees;
-      _plant(p, 3.8 * transform.getMaxScaleOnAxis());
-      planted += _trees - before;
+      final c = cover[k];
+      if (c == 2) {
+        _paint(k, 0x526239);
+      } else if (c == 1) {
+        // Estimate understory only beside mapped lawn, never across roads.
+        bool meadow = false;
+        if (i > 10 && i < 4085 && j > 10 && j < 3061) {
+          for (final delta in const [-8, 8, -32768, 32768, -24582, 24582]) {
+            if (cover[k + delta] == 2) {
+              meadow = true;
+              break;
+            }
+          }
+        }
+        if (meadow) _paint(k, 0x475432);
+      } else if (_bank(x) - z < 100 && c == 7) {
+        _paint(k, 0x767475);
+      }
     }
   }
-  if (planted == 0) throw StateError('Empty waterfront foliage');
-  print('$planted terrain trees');
+
+  final occupied = Uint8List(crowns.length);
+  double crownAt(int k) {
+    // A single high return may be a roof edge. Require nearby support.
+    int n = 0, total = 0;
+    for (int dz = -1; dz <= 1; dz++) {
+      for (int dx = -1; dx <= 1; dx++) {
+        final v = crowns[k + dx + dz * 2048];
+        if (v > 0) {
+          n++;
+          total += v;
+        }
+      }
+    }
+    return n < 5 ? 0 : total / (n * 5);
+  }
+
+  void place(double x, double z, double height) {
+    if (height < 3.6 ||
+        x.abs() > 1018 ||
+        z.abs() > 1018 ||
+        z >= 507 ||
+        z > _bank(x) - 3) {
+      return;
+    }
+    final k = (z.floor() + 1024) * 2048 + x.floor() + 1024;
+    if (occupied[k] != 0 || _roadDistance[_pixel(_texel(x), _texel(z))] < 2.8) {
+      return;
+    }
+    final p = Vector3(x, 0, z);
+    if (_detail(p) == null) return;
+    final r = ((height - 1) / 2.52).clamp(1.35, 7.8);
+    _plant(p, r);
+    final gap = math.max(3.6, r * 1.52);
+    for (int dz = -gap.ceil(); dz <= gap.ceil(); dz++) {
+      for (int dx = -gap.ceil(); dx <= gap.ceil(); dx++) {
+        if (dx * dx + dz * dz > gap * gap) continue;
+        final index = k + dz * 2048 + dx;
+        if (index >= 0 && index < occupied.length) occupied[index] = 1;
+      }
+    }
+  }
+
+  for (final row in census) {
+    final x = row[1] / 10 as double, z = row[2] / 10 as double;
+    if (x.abs() > 1018 || z.abs() > 1018 || z >= 507) continue;
+    final k = (z.floor() + 1024) * 2048 + x.floor() + 1024;
+    double best = 0;
+    for (int j = -2; j <= 2; j++) {
+      for (int i = -2; i <= 2; i++) {
+        best = math.max(best, crownAt(k + j * 2048 + i));
+      }
+    }
+    place(x, z, best);
+  }
+  print('$_trees census trunks with canopy support');
+  final peaks = <(int, double)>[];
+  for (int j = 5; j < 1531; j++) {
+    for (int i = 5; i < 2043; i++) {
+      final k = j * 2048 + i;
+      if (crowns[k] == 0 || occupied[k] != 0) continue;
+      final h = crownAt(k);
+      if (h >= 4) peaks.add((k, h));
+    }
+  }
+  peaks.sort(
+    (a, b) => a.$2 == b.$2 ? a.$1.compareTo(b.$1) : b.$2.compareTo(a.$2),
+  );
+  for (final (k, height) in peaks) {
+    if (occupied[k] == 0) place(k % 2048 - 1023.5, k ~/ 2048 - 1023.5, height);
+  }
 }
 
 final _east = Vector3(0, 0, -1), _south = Vector3(1, 0, 0);
@@ -73,13 +124,13 @@ Soup _pierPage(Vector3 p) {
 
 void buildHarbor() {
   final points = [
-    Vector3(-1180, 0, 423),
-    Vector3(0, 0, 423),
+    Vector3(-1180, 0, 456),
+    Vector3(-540, 0, 456),
+    Vector3(0, 0, 375),
     Vector3(0, 0, 258),
     Vector3(216, 0, 258),
-    Vector3(216, 0, 377),
-    Vector3(550, 0, 377),
-    Vector3(1250, 0, 237),
+    Vector3(216, 0, _bank(216)),
+    Vector3(1250, 0, _bank(1250)),
   ];
   for (int i = 1; i < points.length; i++) {
     final a = points[i - 1], u = points[i] - a;
