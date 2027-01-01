@@ -13,9 +13,11 @@ dependencies:
     path: ../../packages/scene3d
   scene_metal:
     path: ../../packages/scene_metal
-  ffi: ^2.1.4
   image: ^4.5.0
 dev_dependencies:
+  args: ^2.7.0
+  collection: ^1.19.1
+  crypto: ^3.0.6
   hooks: ^2.0.0
   code_assets: ^2.2.0
   lints: ^5.1.0

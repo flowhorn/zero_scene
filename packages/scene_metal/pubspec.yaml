@@ -12,9 +12,12 @@ dependencies:
     path: ../../third_party/flutter_scene/packages/scene_core
   zero_scene_gpu:
     path: ../zero_scene_gpu
+  crypto: ^3.0.6
+  path: ^1.9.1
   ffi: ^2.1.4
   image: ^4.5.0
   objective_c: ^9.6.4
 
 dev_dependencies:
+  test: ^1.25.15
   lints: ^5.1.0

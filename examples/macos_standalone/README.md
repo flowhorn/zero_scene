@@ -8,7 +8,7 @@ AppKit integration. Scene owns the rendering pipeline.
 
 ## Run
 
-Use Apple Silicon macOS 14 or newer with Xcode selected, Python 3, and a
+Use Apple Silicon macOS 14 or newer with Xcode selected and a
 standalone Dart SDK. No Flutter SDK, Flutter CLI, custom VM build or
 `impellerc` is needed to run the example. The tested setup used an M1 Pro,
 macOS 27, Xcode 27 and Dart 3.14.5. The generated Apple bindings reference
@@ -20,7 +20,7 @@ from its public Git repository at a pinned revision. Git must be on your path.
 From the repository root, run
 
 ```sh
-python3 tool/bootstrap.py
+dart run tool/bootstrap.dart
 cd examples/macos_standalone
 dart pub get
 dart run bin/main.dart
@@ -31,7 +31,7 @@ build downloads about 19 MB of checksum-pinned Flutter Zero artifacts into
 `.dart_tool/flutter_zero/`. The installed SDK stays unchanged. Running
 `./tool/run_macos.sh` invokes the same Dart command.
 
-The [packager](../../packages/scene_metal/tool/package_macos.py) compiles
+The [packager](../../packages/scene_metal/lib/launcher.dart) compiles
 the Dart app ahead of time, links a small AppKit launcher with Xcode and
 starts `build/Orrery.app`. This is a release runtime without hot reload.
 Run `build/Orrery.app/Contents/MacOS/Orrery` to launch the existing build
@@ -86,7 +86,7 @@ half of the 40-second loop. Both paths test all four million bounds
 throughout. As more lots enter the frustum, more instances need animation,
 compaction and drawing. The Dart path also uploads 16 bytes per survivor.
 
-Run `python3 tool/compare_field.py --city` for the uncapped comparison.
+Run `dart run tool/compare_field.dart --city` for the uncapped comparison.
 It runs each of the three release paths below once at 640 × 480 with one
 frame in flight. After warmup and a one-second preroll, each camera follows
 elapsed time for 16 seconds. The report groups completions by the four
@@ -107,7 +107,7 @@ The four-million-lot shader demo above keeps its compact procedural layout.
 dart run bin/main.dart --city --instanced
 dart run bin/main.dart --city --instanced --cpu
 dart run bin/main.dart --city --instanced --headless
-python3 tool/compare_instanced_city.py
+dart run tool/compare_instanced_city.dart
 ```
 
 The first command sets `gpuCullInstances: true`. Scene tests each world
@@ -117,7 +117,7 @@ and issues one indexed indirect draw. The CPU control uses
 indirect draw count each frame to catch an unexpected fallback. Headless
 mode saves `.dart_tool/instancedcity.png`. Both windowed modes accept `--hot`.
 
-The comparison needs Flutter, Dart, Python 3 and Xcode. It builds the macOS
+The comparison needs Flutter, Dart and Xcode. It builds the macOS
 Flutter app in release mode and the Dart CLI in AOT mode. All three paths
 use the same Scene code, geometry, material, transforms and camera positions.
 
@@ -151,7 +151,7 @@ multisampling so the visibility and color passes use the same sample locations.
 ```sh
 dart run bin/main.dart --city --instanced --visibility=lodFirst --hot
 dart run bin/main.dart --city --instanced --visibility=temporal --hot
-python3 tool/compare_visibility.py
+dart run tool/compare_visibility.dart
 dart run tool/inspect_visibility.dart
 ```
 
@@ -180,7 +180,7 @@ column as needed. Prediction counts one recovery workgroup for each
 In this city, reset and prediction share one serial encoder, then depth
 reduction and recovery share a second encoder.
 
-The [timing runner](tool/compare_visibility.py) builds the standalone AOT
+The [timing runner](tool/compare_visibility.dart) builds the standalone AOT
 benchmark and balances the launch order across six runs per mode. It
 writes raw timings to `build/visibility.json`. Every frame checks indirect
 draws, ID draws and actual depth splits to reject silent fallbacks.
@@ -194,7 +194,7 @@ excluded from all timed runs.
 
 ![Frame 89 from the Metal counted draw path](skyline.png)
 
-Run `python3 tool/compare_skyline.py` here with Flutter and Dart on PATH.
+Run `dart run tool/compare_skyline.dart` here with Flutter and Dart on PATH.
 The script builds the macOS Flutter GPU app and the standalone AOT CLI.
 It rotates five paths through each launch position and writes batch times
 and verification counts to `build/skyline.json`. Use `--no-build` only
@@ -230,7 +230,7 @@ the three verification frames as tightly packed RGBA8.
 
 ## Compare field culling
 
-Run `python3 tool/compare_field.py` with Flutter and Dart on PATH and
+Run `dart run tool/compare_field.dart` with Flutter and Dart on PATH and
 Metal validation disabled. The script builds two release hosts and runs
 all six launch orders of three paths. The Flutter build replaces the
 stress benchmark app in its normal build directory. Rebuild when switching
@@ -280,7 +280,7 @@ changing dependencies, build hooks, native code or packaged assets.
 dart analyze
 MTL_DEBUG_LAYER=1 dart test
 dart run bin/main.dart --headless
-MTL_DEBUG_LAYER=1 ./tool/run_macos.sh --frames=120
+MTL_DEBUG_LAYER=1 dart run bin/main.dart --frames=120
 ```
 
 The tests check packaged shaders, 3D textures and command completion.
@@ -292,10 +292,13 @@ the window and exits after 120 frames. The success message includes the
 presented frame count and process ID. Both paths need a Metal device.
 
 For a live hot reload regression test, run
-`MTL_DEBUG_LAYER=1 python3 tool/test_hot_reload.py` after `dart pub get`.
+`MTL_DEBUG_LAYER=1 dart run tool/test_hot_reload.dart` after `dart pub get`.
 The test opens a temporary copy of the example, saves a syntax error,
 then corrects it with an atomic file replacement. It checks that the
 original model keeps animating and its frame counter advances.
+Pass `--manual` to exercise the reload and restart keys instead. The
+benchmark order, image and draw-count tests run independently of the GPU
+with `dart test test/comparisons_test.dart`.
 
 ## Individual draw calls
 
@@ -311,15 +314,15 @@ xcrun clang++ -std=c++17 -fobjc-arc -O3 -framework Foundation -framework Metal \
 build/metal_draws
 ```
 
-For the comparisons, also install Flutter, Dart and Python 3.
+For the comparisons, also install Flutter and Dart.
 Keep Metal validation off while timing.
 
 ```sh
-python3 tool/compare_draws.py
+dart run tool/compare_draws.dart
 # Add three vertex batch variants to the four controls
-python3 tool/compare_draws.py --batches
+dart run tool/compare_draws.dart --batches
 # Reuse all release binaries
-python3 tool/compare_draws.py --no-build
+dart run tool/compare_draws.dart --no-build
 # Run correctness checks separately with Metal validation
 MTL_DEBUG_LAYER=1 dart test test/command_stream_test.dart
 MTL_DEBUG_LAYER=1 build/metal_draws
@@ -383,7 +386,7 @@ For the comparison you need Flutter with macOS support for the Flutter GPU
 build. Use a matching Dart SDK version for the standalone build.
 
 ```sh
-python3 tool/compare.py
+dart run tool/compare.dart
 ```
 
 This builds the [Flutter GPU host](../stress_bench/lib/metal_compare.dart)
@@ -420,12 +423,12 @@ or `--runs 1` for a smoke test.
 
 ### Full Scene packet benchmark
 
-Run from this directory on macOS with Flutter, Dart, Python 3 and the Xcode
+Run from this directory on macOS with Flutter, Dart and the Xcode
 command line tools. Keep Metal API validation disabled for timing.
 
 ```sh
-python3 tool/compare_scene_packets.py
-python3 tool/compare_scene_packets.py --report build/scene-packets.json
+dart run tool/compare_scene_packets.dart
+dart run tool/compare_scene_packets.dart --report build/scene-packets.json
 ```
 
 Use `--no-build` only with the matching release hosts. This benchmark uses
@@ -462,17 +465,17 @@ The table shows median offscreen FPS, medians of frame CPU and Metal GPU
 p50s, and Scene pass CPU time. GPU intervals may overlap. The runner checks
 the workload, per-path coverage and the last completed RGBA frame of each
 workload after timing. It uses the existing narrow orrery tolerance from
-`compare_optimizations.py` and requires exact matches everywhere else.
+`compare_optimizations.dart` and requires exact matches everywhere else.
 Readbacks are inside the Flutter app sandbox and removed after comparison.
 
 ### Isolating Metal optimizations
 
-From this directory, run the [comparison](tool/compare_optimizations.py)
+From this directory, run the [comparison](tool/compare_optimizations.dart)
 with the general Scene benchmark entry points.
 
 ```sh
-python3 tool/compare_optimizations.py
-python3 tool/compare_optimizations.py --report build/optimizations.json
+dart run tool/compare_optimizations.dart
+dart run tool/compare_optimizations.dart --report build/optimizations.json
 # Or select a subset in an existing AOT build.
 build/bench/bundle/bin/benchmark --optimizations=fences,mapped
 ```

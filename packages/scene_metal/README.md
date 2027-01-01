@@ -268,7 +268,7 @@ It has no input forwarding, compressed formats or inline GLSL. Use offscreen tar
 
 Run the example with `dart run bin/main.dart`. The installed SDK runs
 native asset hooks for Objective-C and Metal. The CLI entry point then
-replaces itself with [package_macos.py](tool/package_macos.py), which reads
+calls the [Dart launcher](lib/launcher.dart), which reads
 the Dart CLI native asset manifest, bundles the libraries and rewrites
 their paths relative to the app executable.
 
@@ -288,7 +288,7 @@ local development and has no distribution signing or notarization.
 
 ## Debug runner
 
-With `--hot`, the [runner](tool/hot_reload.py) uses Zero’s prebuilt JIT
+With `--hot`, the [runner](lib/src/launcher/hot_reload.dart) uses Zero’s prebuilt JIT
 framework, isolate snapshot and incremental front end. The runner and
 compiler stay alive outside the app. AppKit, the Dart isolate, and Metal
 still share a single app process. The runner connects to the authenticated
@@ -298,10 +298,10 @@ pending for the next reload. A restart recreates the compiler and app.
 
 The runner polls the compiler’s local Dart source list every 200 ms and
 combines saves until one quiet interval. It checks modification time, size
-and inode to catch atomic editor saves. It skips the pub cache and does
+and metadata change time to catch atomic editor saves. It skips the pub cache and does
 not traverse the project tree. Use `--hot --no-watch` to disable polling.
 
-Run `python3 -B -m unittest discover -s tool` here to check the reload
+Run `dart test` here to check the reload
 protocol. See the [example](../../examples/macos_standalone/README.md#hot-reload)
 for a live check on a Metal device.
 

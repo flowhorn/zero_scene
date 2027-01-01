@@ -1,8 +1,7 @@
-import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
 
-import 'package:ffi/ffi.dart';
+import 'package:scene_metal/launcher.dart';
 import 'package:image/image.dart' as img;
 import 'package:zero_scene_gpu/gpu_backend.dart' as gpu;
 import 'package:scene3d/scene.dart';
@@ -15,51 +14,13 @@ import 'field.dart';
 
 const width = 1152, height = 768;
 
-// Replace the CLI process with the build tool and then the macOS app.
-// The ordinary Dart VM remains the host for headless rendering.
-Never _launch(List<String> args) {
-  final root = Platform.script.resolve('../');
-  final script = root
-      .resolve('../../packages/scene_metal/tool/package_macos.py')
-      .toFilePath();
-  // Prefer this invocation's native assets over the shared .dart_tool copy.
-  const tempFlag = '--delete_temp_dir_on_shutdown=';
-  final assets = Platform.executableArguments
-      .where((arg) => arg.startsWith(tempFlag))
-      .map((arg) => arg.substring(tempFlag.length))
-      .firstOrNull;
-  final exec = DynamicLibrary.process()
-      .lookupFunction<
-        Int Function(Pointer<Utf8>, Pointer<Pointer<Utf8>>),
-        int Function(Pointer<Utf8>, Pointer<Pointer<Utf8>>)
-      >('execv');
-  using((arena) {
-    final values = [
-      '/usr/bin/env',
-      'python3',
-      script,
-      root.toFilePath(),
-      'Orrery',
-      assets ?? '',
-      ...args,
-    ];
-    final argv = arena<Pointer<Utf8>>(values.length + 1);
-    for (final (i, value) in values.indexed) {
-      argv[i] = value.toNativeUtf8(allocator: arena);
-    }
-    argv[values.length] = nullptr;
-    exec(argv[0], argv);
-  });
-  throw StateError('Could not launch $script');
-}
-
 Future<void> main(List<String> args) async {
   if (isMetalWindowHost) {
     await runMetalApplication(() => _render(args));
   } else if (args.contains('--headless')) {
     await _render(args);
   } else {
-    _launch(args);
+    await launchMetalExample(args);
   }
 }
 

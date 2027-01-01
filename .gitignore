@@ -2,8 +2,6 @@
 .dart_tool/
 .flutter-plugins*
 **/build/
-**/__pycache__/
-*.pyc
 *.dylib
 *.dSYM/
 *.iml
