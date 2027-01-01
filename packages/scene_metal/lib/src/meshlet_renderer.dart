@@ -51,6 +51,7 @@ final class MetalMeshletRenderer {
     required this.height,
     this.direct = false,
     this.planarReflection = false,
+    MetalMeshletPages? pages,
     List<Texture> materialTextures = const [],
     this.framesInFlight = 3,
     String? materialSource,
@@ -59,6 +60,11 @@ final class MetalMeshletRenderer {
        clusterCount = scene.geometry.clusters.length,
        indexCount = scene.geometry.indices.length {
     RangeError.checkValueInInterval(framesInFlight, 1, 3, 'framesInFlight');
+    if (pages != null && (direct || !identical(pages.scene, scene))) {
+      throw ArgumentError(
+        'Streamed geometry needs the matching indirect scene',
+      );
+    }
     for (final texture in materialTextures) {
       if (texture is! _Texture ||
           texture.context != backend._context ||
@@ -79,14 +85,14 @@ final class MetalMeshletRenderer {
         indexCount > 0xffffffff) {
       throw ArgumentError('Meshlet workload exceeds dispatch or draw limits');
     }
-    _plan = _compile();
+    _plan = _compile(pages != null);
     if (_plan.bufferSizes.any((size) => size > _device.maxBufferLength)) {
       throw ArgumentError('Meshlet scratch allocation exceeds device limit');
     }
     _library =
         _device.makeLibrary(
           source:
-              '$_meshletSource\n${materialSource ?? _defaultMeshletMaterial}',
+              '${pages == null ? "" : "#define PAGED_GEOMETRY 1\n"}$_meshletSource\n${materialSource ?? _defaultMeshletMaterial}',
         ) ??
         (throw StateError('Cannot compile meshlet shaders'));
     final transform = _function('animateScene');
@@ -103,6 +109,7 @@ final class MetalMeshletRenderer {
     )!;
     try {
       _indices = _upload(scene.geometry.indices);
+      if (pages != null) _pool = _PagePool(pages, this);
       if (materialTextures.isNotEmpty) {
         final encoder = _function(
           'meshFragment',
@@ -143,6 +150,14 @@ final class MetalMeshletRenderer {
   /// Borrowed textures in fragment argument buffer 2. Texture 0 holds the reflection.
   final List<Texture> materialTextures;
   _Buffer? _textures;
+  _PagePool? _pool;
+  int get residentPages => _pool?._slots.length ?? 0;
+  int get pageUploads => _pool?.uploads ?? 0;
+  int get pageEvictions => _pool?.evictions ?? 0;
+  Future<void> waitForPages() async {
+    await _pool?.settle();
+  }
+
   static const frameBytes = 192;
   MTLDevice get _device => backend._context.device;
   final _buffers = <_Buffer>[];
@@ -193,7 +208,7 @@ final class MetalMeshletRenderer {
             (throw StateError('Cannot create $name pipeline for $format'));
       });
 
-  RenderPlan<_ClusterFrame> _compile() {
+  RenderPlan<_ClusterFrame> _compile(bool streaming) {
     final graph = RenderGraph<_ClusterFrame>();
     final input = graph.resource('resident scene', imported: true);
     final camera = graph.resource('camera', imported: true);
@@ -209,7 +224,7 @@ final class MetalMeshletRenderer {
     final commands = graph.resource('indirect command buffer');
     final color = graph.resource('color');
     graph.pass(
-      'transform',
+      !streaming ? 'transform' : 'select LOD and request tiles',
       reads: [input, camera],
       writes: [_transforms],
       encode: _animate,
@@ -261,7 +276,13 @@ final class MetalMeshletRenderer {
   }
 
   void _animate(_ClusterFrame frame) {
-    _begin(frame)
+    final encoder = _begin(frame);
+    if (_pool != null) {
+      encoder
+        ..setBuffer(frame.pageTable!.native, offset: 0, index: 5)
+        ..setBuffer(frame.feedback!.native, offset: 0, index: 6);
+    }
+    encoder
       ..setComputePipelineState(_animateState)
       ..dispatchThreadgroups(
         MTLSizeMake((instanceCount + 63) ~/ 64, 1, 1),
@@ -336,6 +357,9 @@ final class MetalMeshletRenderer {
         index: 3,
       );
     _table.bindVertex(encoder);
+    if (_pool case final pool?) {
+      encoder.setVertexBuffer(pool.vertices.native, offset: 0, index: 4);
+    }
     if (direct) {
       encoder.drawIndexedPrimitivesWithInstanceCount(
         type: .triangle,
@@ -388,6 +412,7 @@ final class MetalMeshletRenderer {
       final commands = _Commands(backend._context);
       frame.commands = commands;
       frame.color = color;
+      _pool?.capture(frame);
       _plan.encode(frame);
       final done = Completer<CompletionStatus>();
       commands.submit(completionCallback: done.complete);
@@ -395,7 +420,9 @@ final class MetalMeshletRenderer {
         throw StateError('Meshlet frame failed');
       }
       if (inspect != null) inspect(frame.inspect());
+      _pool?.update(frame);
     } finally {
+      _pool?.release(frame);
       frame.busy = false;
     }
   }
@@ -460,6 +487,10 @@ final class _MetalSceneTable {
 final class _ClusterFrame {
   _ClusterFrame(this.renderer) {
     final context = renderer.backend.context;
+    if (renderer._pool case final pool?) {
+      pageTable = _Buffer(renderer._device, .hostVisible, pool.count * 4);
+      feedback = _Buffer(renderer._device, .hostVisible, pool.count * 4);
+    }
     if (renderer.planarReflection) {
       reflection = context.createTexture(
         .devicePrivate,
@@ -498,6 +529,9 @@ final class _ClusterFrame {
   }
   final MetalMeshletRenderer renderer;
   bool busy = false;
+  _Buffer? pageTable, feedback;
+  int serial = 0;
+  final pinned = <int>[];
   late final Texture depth;
   Texture? reflection;
   late final _Buffer uniform;
@@ -523,6 +557,8 @@ final class _ClusterFrame {
   void dispose() {
     final host = renderer.backend.host;
     batch?.dispose();
+    if (pageTable != null) host.releaseBuffer(pageTable!);
+    if (feedback != null) host.releaseBuffer(feedback!);
     host.releaseTexture(depth);
     if (reflection case final texture?) host.releaseTexture(texture);
     host.releaseBuffer(uniform);

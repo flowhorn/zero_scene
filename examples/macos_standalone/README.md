@@ -43,6 +43,24 @@ the [packaged shaders](../../packages/scene_metal/assets/macos) and compiles
 them through Metal on demand. Headless mode uses the installed Dart VM
 and skips the Flutter Zero download.
 
+## Downtown flight
+
+![The Financial District rendered on Metal](downtown.jpg)
+
+Run from this directory after bootstrap and `dart pub get`. The assets are bundled locally.
+
+```sh
+dart run bin/main.dart --downtown
+dart run bin/main.dart --downtown --headless --time=8
+dart run tool/record_downtown.dart flight.mp4
+```
+
+The [24-second camera path](bin/downtown.dart) descends between towers before climbing past One World Trade Center. The window loops and accepts a starting time in seconds. Headless rendering writes `.dart_tool/downtown.png`. Recording requires FFmpeg with libx264 and a new output path. It reads back 1,440 frames at a fixed simulation step for 1600 × 900, 60 fps playback. Use the benchmark tools below for timing.
+
+The converter triangulates 2,056 surveyed buildings and adds nine approximate newer towers. It packs 32-triangle clusters into 89 tiles, each 200 m across. One coarse representation stays resident. A Metal compute pass selects detail within 705 m of each tile center and writes distance feedback for tiles within 876 m. Dart uses the completed frame's feedback to load and decompress up to 48 nearby detail tiles. Each submission pins its page table's slots until GPU completion. Missing tiles keep their coarse representation. Frustum compaction and indexed indirect drawing cover the main and mirrored views.
+
+The [material](bin/downtown_material.dart) combines five mipmapped facade photographs, a GGX specular lobe, a photographed sky and a planar water reflection. Shadows and nearby glass reflections use a one-metre roof grid. They approximate the building envelopes and can miss narrow features. Facades repeat, streets are procedural, and the 2014 survey predates some construction. See the [data sources, licenses and rebuild instructions](assets/SOURCES.md). Include those credits when sharing footage.
+
 ## Lower Manhattan
 
 ![The waterfront rendered at 1600 × 900](meshlets.png)

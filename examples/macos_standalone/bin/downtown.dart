@@ -1,0 +1,224 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:image/image.dart' as img;
+import 'package:scene_metal/scene_metal.dart';
+import 'package:vector_math/vector_math.dart';
+import 'package:zero_scene_gpu/gpu_backend.dart' as gpu;
+
+import 'downtown_material.dart';
+import 'meshlet_city.dart' show decodeSky;
+
+const flightSeconds = 24;
+const downtownWidth = 1600, downtownHeight = 900;
+
+// Metres south, above sea level, west. The extra controls at each end
+// continue the camera's velocity through the first and last shot.
+final _route = [
+  Vector3(957, 238, -679),
+  Vector3(850, 204, -630),
+  Vector3(760, 178, -600),
+  Vector3(680, 150, -566),
+  Vector3(600, 148, -554),
+  Vector3(520, 122, -545),
+  Vector3(476, 128, -498),
+  Vector3(446, 122, -444),
+  Vector3(379, 98, -442),
+  Vector3(358, 75, -365),
+  Vector3(340, 76, -290),
+  Vector3(304, 85, -236),
+  Vector3(219, 96, -254),
+  Vector3(125, 113, -259),
+  Vector3(82, 138, -204),
+  Vector3(75, 166, -125),
+  Vector3(59, 195, -44),
+  Vector3(49, 222, 42),
+  Vector3(-3, 252, 100),
+  Vector3(-58, 270, 173),
+  Vector3(-150, 280, 182),
+];
+
+Vector3 _position(double t) {
+  final i = t.floor() + 1;
+  final a = _route[i - 1], b = _route[i], c = _route[i + 1], d = _route[i + 2];
+  final f = t - t.floor();
+  return b +
+      ((c - a) +
+              ((a * 2 - b * 5 + c * 4 - d) + (b * 3 - a - c * 3 + d) * f) * f) *
+          (f * .5);
+}
+
+MeshletCamera downtownCamera(double seconds) {
+  final t = (seconds % flightSeconds) * 16 / flightSeconds;
+  final eye = _position(t);
+  // Blend near and far targets to anticipate the narrow turns. Pan back
+  // toward the skyline while passing the World Trade Center.
+  final look = (_position(t + .55) + _position(t + 1.6)) * .5 - eye;
+  final pan = ((t - 14.4) / 1.6).clamp(0.0, 1.0);
+  final blend = pan * pan * (3 - 2 * pan);
+  look.x += (-90 - look.x) * blend;
+  look.z += (-27 - look.z) * blend;
+  final tangent = (_position(t + .1) - eye).normalized();
+  final turn = tangent.cross(look.normalized()).y;
+  look.y = look.y * .34 - 6 + blend * 6;
+  final up =
+      Vector3(0, 1, 0) + Vector3(-tangent.z, 0, tangent.x) * (turn * .15);
+  final vp = makePerspectiveMatrix(
+    .98,
+    downtownWidth / downtownHeight,
+    .7,
+    4500,
+  )..multiply(makeViewMatrix(eye, eye + look, up));
+  return MeshletCamera(viewProjection: vp, eye: eye, seconds: seconds);
+}
+
+class Downtown {
+  Downtown._(this.backend, this.textures, this.renderer);
+  final MetalBackend backend;
+  final List<gpu.Texture> textures;
+  final MetalMeshletRenderer renderer;
+
+  static Future<Downtown> load(MetalBackend backend) async {
+    final assets = backend.assets;
+    Future<Uint8List> inflate(String name) async => Uint8List.fromList(
+      gzip.decode(Uint8List.sublistView(await assets.load('assets/$name.gz'))),
+    );
+    final index =
+        jsonDecode(
+              utf8.decode(
+                Uint8List.sublistView(
+                  await assets.load('assets/downtown/index.json'),
+                ),
+              ),
+            )
+            as Map<String, dynamic>;
+    final pages = MetalMeshletPages(
+      bounds: Float32List.sublistView(await inflate('downtown/bounds.bin')),
+      base: await inflate('downtown/base.bin'),
+      pageSizes: [for (final tile in index['tiles'] as List) tile[3] as int],
+      readPage: (id) => inflate('downtown/$id.bin'),
+      triangles: index['batch'] as int,
+    );
+    final ctx = backend.context;
+    final sky =
+        ctx.createTexture(
+          .devicePrivate,
+          2048,
+          1024,
+          enableRenderTargetUsage: false,
+        )..overwrite(
+          ByteData.sublistView(
+            decodeSky(
+              await assets.load('assets/kloppenheim_06_puresky_2k.hdr'),
+            ),
+          ),
+        );
+    final roofs = ctx.createTexture(
+      .devicePrivate,
+      2048,
+      2048,
+      format: .r8UNormInt,
+      enableRenderTargetUsage: false,
+    )..overwrite(ByteData.sublistView(await inflate('downtown/roofs.bin')));
+    final facades = ctx.createTexture(
+      .devicePrivate,
+      512,
+      512,
+      textureType: .texture2DArray,
+      layerCount: 5,
+      mipLevelCount: 10,
+      enableRenderTargetUsage: false,
+    );
+    final pixels = await inflate('facades.rgba');
+    int offset = 0;
+    for (int i = 0; i < 5; i++) {
+      for (int mip = 0; mip < 10; mip++) {
+        final size = 512 >> mip;
+        final end = offset + size * size * 4;
+        facades.overwrite(
+          ByteData.sublistView(pixels, offset, end),
+          slice: i,
+          mipLevel: mip,
+        );
+        offset = end;
+      }
+    }
+    final textures = [sky, roofs, facades];
+    final renderer = MetalMeshletRenderer(
+      backend,
+      pages.scene,
+      width: downtownWidth,
+      height: downtownHeight,
+      pages: pages,
+      planarReflection: true,
+      materialSource: downtownMaterial,
+      materialTextures: textures,
+    );
+    return Downtown._(backend, textures, renderer);
+  }
+
+  Future<void> warmUp(gpu.Texture color, MeshletCamera camera) async {
+    await renderer.draw(color, camera);
+    await renderer.waitForPages();
+    await renderer.draw(color, camera);
+  }
+
+  void dispose() {
+    renderer.dispose();
+    for (final texture in textures) {
+      backend.host.releaseTexture(texture);
+    }
+  }
+}
+
+Future<void> runDowntown(MetalBackend backend, List<String> args) async {
+  final city = await Downtown.load(backend);
+  final renderer = city.renderer;
+  String? option(String key) =>
+      args.where((a) => a.startsWith('--$key=')).firstOrNull?.split('=').last;
+  final start = double.parse(option('time') ?? '0');
+  try {
+    if (args.contains('--headless')) {
+      final color = backend.context.createTexture(
+        .devicePrivate,
+        downtownWidth,
+        downtownHeight,
+      );
+      try {
+        final camera = downtownCamera(start);
+        await city.warmUp(color, camera);
+        await renderer.draw(color, camera);
+        final bytes = await backend.readTextureAsync(color);
+        final image = img.Image.fromBytes(
+          width: downtownWidth,
+          height: downtownHeight,
+          bytes: bytes.buffer,
+          numChannels: 4,
+        );
+        final file = File('.dart_tool/downtown.png');
+        await file.writeAsBytes(img.encodePng(image));
+        print('Rendered ${file.path}');
+      } finally {
+        backend.host.releaseTexture(color);
+      }
+    } else {
+      await runMetalWindow(
+        backend: backend,
+        title: 'Lower Manhattan',
+        width: downtownWidth,
+        height: downtownHeight,
+        frameLimit: int.tryParse(option('frames') ?? ''),
+        draw: (color, elapsed) => renderer.draw(
+          color,
+          downtownCamera(start + elapsed.inMicroseconds / 1e6),
+        ),
+      );
+    }
+    print(
+      '${renderer.residentPages} tiles resident, ${renderer.pageUploads} uploads, ${renderer.pageEvictions} evictions',
+    );
+  } finally {
+    city.dispose();
+  }
+}

@@ -51,7 +51,7 @@ MeshletGeometry tower({bool whole = false}) {
 
 /// Decode the bundled Radiance scanlines into a square-root encoded linear
 /// radiance map. The logarithmic exponent is expanded before filtering.
-Uint8List _sky(ByteData bytes) {
+Uint8List decodeSky(ByteData bytes) {
   final src = Uint8List.sublistView(bytes);
   const marker = '-Y 1024 +X 2048\n';
   final end = ascii
@@ -108,7 +108,7 @@ final class Manhattan {
         jsonDecode(await backend.assets.loadString('assets/manhattan.json'))
             as List;
     final rows = [for (final entry in entries) List<int>.from(entry)];
-    final sky = _sky(
+    final sky = decodeSky(
       await backend.assets.load('assets/kloppenheim_06_puresky_2k.hdr'),
     );
     // Two metres per texel. Rays sample the roof field for sun visibility

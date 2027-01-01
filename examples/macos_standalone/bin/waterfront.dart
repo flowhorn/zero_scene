@@ -62,7 +62,8 @@ const waterfrontMaterials = <double>[
   8,
 ];
 
-const cityMaterial = r'''
+const cityMaterial =
+    r'''
 float3 profile(float3 p,float4 a){
   float bevel=mix(a.y,a.z,p.y);
   float2 q=mix(sign(p.xz)*(1-bevel),p.xz,step(.95,abs(p.xz)));
@@ -89,25 +90,9 @@ Shape shapeVertex(float3 p,Transform t,float4 a,uint vertexId){
   return {q,n,float2(u,p.y*t.rotationHeightMaterial.z)};
 }
 
-float hash(float2 p){
-  float3 q=fract(p.xyx*float3(.1031,.1030,.0973));
-  q+=dot(q,q.yzx+33.33);
-  return fract((q.x+q.y)*q.z);
-}
-float noise(float2 p){
-  float2 i=floor(p),f=fract(p);
-  f=f*f*(3-2*f);
-  return mix(mix(hash(i),hash(i+float2(1,0)),f.x),
-             mix(hash(i+float2(0,1)),hash(i+1),f.x),f.y);
-}
-float fbm(float2 p){
-  return .54*noise(p)+.26*noise(p*2.15+11)+.13*noise(p*4.74)+.07*noise(p*11);
-}
-float3 rayFor(float2 uv,constant Frame& frame){
-  float4x4 rows=transpose(frame.vp);
-  float2 xy=uv*2-1;
-  return normalize(cross(rows[1].xyz-xy.y*rows[3].xyz,rows[0].xyz-xy.x*rows[3].xyz));
-}
+''' +
+    skyFunctions +
+    r'''
 constant float3 sunDir=float3(-.788,.446,.423);
 struct Textures {texture2d<float> env [[id(0)]];texture2d<float> roofs [[id(1)]];};
 constexpr sampler linearSampler(filter::linear,address::clamp_to_edge);
@@ -219,5 +204,26 @@ fragment float4 meshFragment(Surface in [[stage_in]],constant Frame& frame [[buf
   float fog=1-exp(-max(0.0,dist-920)*.00040);
   float3 mist=float3(.708,.761,.817);
   return float4(mix(color,mist,fog),1);
+}
+''';
+const skyFunctions = r'''
+float hash(float2 p){
+  float3 q=fract(p.xyx*float3(.1031,.1030,.0973));
+  q+=dot(q,q.yzx+33.33);
+  return fract((q.x+q.y)*q.z);
+}
+float noise(float2 p){
+  float2 i=floor(p),f=fract(p);
+  f=f*f*(3-2*f);
+  return mix(mix(hash(i),hash(i+float2(1,0)),f.x),
+             mix(hash(i+float2(0,1)),hash(i+1),f.x),f.y);
+}
+float fbm(float2 p){
+  return .54*noise(p)+.26*noise(p*2.15+11)+.13*noise(p*4.74)+.07*noise(p*11);
+}
+float3 rayFor(float2 uv,constant Frame& frame){
+  float4x4 rows=transpose(frame.vp);
+  float2 xy=uv*2-1;
+  return normalize(cross(rows[1].xyz-xy.y*rows[3].xyz,rows[0].xyz-xy.x*rows[3].xyz));
 }
 ''';

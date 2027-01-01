@@ -2,7 +2,7 @@
 
 Run [Scene](https://github.com/bdero/flutter_scene) on Apple Silicon with Dart and Metal. The macOS host renders directly to a `CAMetalLayer`. The same renderer runs headlessly on the Dart VM for tests and benchmarks.
 
-![Lower Manhattan from the Hudson rendered by the Metal backend](examples/macos_standalone/meshlets.png)
+![Flying between Lower Manhattan towers on Metal](examples/macos_standalone/downtown.jpg)
 
 ## Run the city
 
@@ -14,12 +14,12 @@ cd zero_scene
 dart run tool/bootstrap.dart
 cd examples/macos_standalone
 dart pub get
-dart run bin/main.dart --waterfront
+dart run bin/main.dart --downtown
 ```
 
 The first windowed launch downloads a checksum-pinned [Flutter Zero](https://github.com/knopp/flutter_zero) runtime. Add `--hot` for the debug runtime with automatic reload on save. Headless rendering uses the installed Dart VM directly.
 
-The [waterfront](examples/macos_standalone/README.md#lower-manhattan) uses a standalone render graph, resident geometry, Metal argument buffers, compute culling and indexed indirect draws. It is an experimental path alongside the existing Scene renderer. The camera moves along the Hudson while a second pass renders the skyline reflected in the river.
+The [downtown flight](examples/macos_standalone/README.md#downtown-flight) descends between Financial District towers and climbs past One World Trade Center. Its experimental Metal renderer streams CityGML geometry, shades the buildings with New York facade photographs and draws visible meshlets with indirect commands. Run `--waterfront` for the [original Hudson view and benchmark](examples/macos_standalone/README.md#lower-manhattan).
 
 From the same directory, try the orrery, the compute-driven field or the original synthetic city with temporal occlusion culling.
 
@@ -64,4 +64,4 @@ When changing the upstream pin or patch, move the generated `packages/scene3d` a
 
 ## License
 
-[MIT](LICENSE). Includes code from Brandon DeRosier and the Scene contributors. See the [waterfront asset credits](examples/macos_standalone/assets/SOURCES.md) for the NYC data and sky photograph.
+The code is [MIT licensed](LICENSE) and includes work by Brandon DeRosier and the Scene contributors. The NYC data, photography and rendered downtown artwork have [separate terms and credits](examples/macos_standalone/assets/SOURCES.md).

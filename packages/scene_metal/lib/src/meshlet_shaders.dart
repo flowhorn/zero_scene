@@ -26,12 +26,27 @@ struct Draw { uint indices; atomic_uint instances; uint start; int base; uint fi
 
 kernel void animateScene(constant SceneTable& scene [[buffer(0)]],
     constant Frame& frame [[buffer(1)]], device Transform *out [[buffer(2)]],
+#ifdef PAGED_GEOMETRY
+    device const int *pages [[buffer(5)]], device atomic_uint *feedback [[buffer(6)]],
+#endif
     uint i [[thread_position_in_grid]]) {
   if(i>=frame.count) return;
   Instance item=scene.instances[i];
+#ifdef PAGED_GEOMETRY
+  float4 tile=scene.attributes[i];
+  uint id=uint(abs(tile.z))-1;
+  float d=distance(tile.xy,frame.eyeTime.xz);
+  int slot=pages[id];
+  bool fine=d<705 && slot>=0;
+  // Both representations share a tile center, so they always agree on LOD.
+  atomic_store_explicit(&feedback[id],d<876 ? uint(d*100) : 0xffffffffu,memory_order_relaxed);
+  float offset=(fine==(tile.z>0))?tile.w+(fine?float(slot):0.0f):-1.0f;
+  out[i]={item.origin,float4(1,0,item.origin.w,offset)};
+#else
   float4 p=item.parameters;
   float height=p.x*(1.0f+p.w*sin(frame.eyeTime.w*1.6f+float(i%137)*0.73f));
   out[i]={item.origin,float4(cos(p.y),sin(p.y),height,p.z)};
+#endif
 }
 kernel void resetClusters(constant SceneTable& scene [[buffer(0)]],
     constant Frame& frame [[buffer(1)]], device Draw *args [[buffer(3)]],
@@ -57,13 +72,16 @@ kernel void compactClusters(constant SceneTable& scene [[buffer(0)]],
   bool keep=i<frame.count;
   if(keep){
     Transform t=transforms[i];
+#ifdef PAGED_GEOMETRY
+    keep=t.rotationHeightMaterial.w>=0;
+#endif
     Cluster cluster=scene.clusters[group];
     float3 c=worldPosition(float3(cluster.center),t);
     float3 e=float3(cluster.extent);
     float4 r=t.rotationHeightMaterial;
     float3 ax=float3(r.x,0,r.y)*(t.origin.w*e.x);
     float3 az=float3(-r.y,0,r.x)*(t.origin.w*e.z);
-    bool reflected=(frame.flags&2u)!=0;
+    bool reflected=keep && (frame.flags&2u)!=0;
     for(uint k=0;k<6;k++){
       float4 plane=frame.planes[k];
       float radius=abs(dot(plane.xyz,ax))+abs(plane.y)*r.z*e.y+abs(dot(plane.xyz,az));
@@ -96,24 +114,41 @@ struct Surface {
 struct Shape {float3 p;float3 normal;float2 uv;};
 // Custom deformations must remain inside each source cluster's bounds.
 Shape shapeVertex(float3 p,Transform t,float4 attributes,uint vertexId);
+#ifdef PAGED_GEOMETRY
+struct CityVertex {packed_short3 position; ushort tag; packed_char4 normal;};
+#define PAGE_PARAM device const CityVertex *vertices [[buffer(4)]],
+#define PAGE_INPUT device const CityVertex *vertices,
+#define PAGE_ARG vertices,
+#else
+#define PAGE_PARAM
+#define PAGE_INPUT
+#define PAGE_ARG
+#endif
 Surface projectVertex(constant SceneTable& scene, constant Frame& frame, device const Transform *transforms,
-    device const uint *visible, uint vertexId, uint instanceId){
+    device const uint *visible, PAGE_INPUT uint vertexId, uint instanceId){
   uint i=(frame.flags&1u)?instanceId:visible[instanceId];
   Transform t=transforms[i];
+#ifdef PAGED_GEOMETRY
+  CityVertex v=vertices[uint(t.rotationHeightMaterial.w)+vertexId];
+  float3 world=float3(v.position)*.05;
+  float3 normal=float3(v.normal.xyz)/127.0;
+  return {frame.vp*float4(world,1),world,world,float4(1),uint(v.tag),normal,float2(0),1.0};
+#else
   float3 p=float3(scene.positions[vertexId]);
   Shape shape=shapeVertex(p,t,scene.attributes[i],vertexId);
   float3 world=worldPosition(shape.p,t);
   return {frame.vp*float4(world,1),world,shape.p,scene.materials[uint(t.rotationHeightMaterial.w)],i,shape.normal,shape.uv,1.0};
+#endif
 }
 vertex Surface meshVertex(constant SceneTable& scene [[buffer(0)]],
     constant Frame& frame [[buffer(1)]], device const Transform *transforms [[buffer(2)]],
-    device const uint *visible [[buffer(3)]], uint vertexId [[vertex_id]], uint instanceId [[instance_id]]){
-  return projectVertex(scene,frame,transforms,visible,vertexId,instanceId);
+    device const uint *visible [[buffer(3)]], PAGE_PARAM uint vertexId [[vertex_id]], uint instanceId [[instance_id]]){
+  return projectVertex(scene,frame,transforms,visible,PAGE_ARG vertexId,instanceId);
 }
 vertex Surface mirrorVertex(constant SceneTable& scene [[buffer(0)]],
     constant Frame& frame [[buffer(1)]], device const Transform *transforms [[buffer(2)]],
-    device const uint *visible [[buffer(3)]], uint vertexId [[vertex_id]], uint instanceId [[instance_id]]){
-  Surface s=projectVertex(scene,frame,transforms,visible,vertexId,instanceId);
+    device const uint *visible [[buffer(3)]], PAGE_PARAM uint vertexId [[vertex_id]], uint instanceId [[instance_id]]){
+  Surface s=projectVertex(scene,frame,transforms,visible,PAGE_ARG vertexId,instanceId);
   s.clip=frame.vp*float4(s.world*float3(1,-1,1),1);
   s.mirror=-1;
   return s;

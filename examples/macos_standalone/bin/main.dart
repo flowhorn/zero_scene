@@ -10,6 +10,7 @@ import 'package:stress_scenes/column_field.dart' show fieldSide;
 import 'package:stress_scenes/orrery.dart';
 import 'package:stress_scenes/instanced_city.dart';
 
+import 'downtown.dart';
 import 'field.dart';
 import 'meshlet_city.dart';
 
@@ -40,6 +41,10 @@ Future<void> _render(List<String> args) async {
     engine: Directory.fromUri(engine),
   );
   print('Metal: ${backend.deviceName}');
+  if (args.contains('--downtown')) {
+    await gpu.initializeGpuBackend();
+    return runDowntown(backend, args);
+  }
   if (args.contains('--meshlets') || args.contains('--waterfront')) {
     await gpu.initializeGpuBackend();
     return _meshlets(backend, args);
