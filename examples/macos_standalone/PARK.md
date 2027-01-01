@@ -39,12 +39,22 @@ strength, guard hair fraction, sheen or transmission and restart the demo
 to rebuild the shader. The grass keeps its existing in-memory profiles.
 With `--no-puppy` the renderer skips the coat asset and all puppy draws.
 
-The [park adapter](bin/park_puppy.dart) resolves surface names to patch
-indices. The [puppy shader](assets/puppy.metal) maps the grid to longitude
-and sine latitude. The skin and coat share each patch's animated pose.
-The shader combs the hairs in local space, darkens roots and uses the
-curved fibre tangent for highlights. A separate set of 24 whiskers follows
-the muzzle. The park owns the surface geometry, comb directions and gait.
+The [park adapter](bin/park_puppy.dart) maps surface names to patch
+indices. At load time [the binder](bin/park_skin.dart) projects the root
+grid onto the skin strips by longitude and sine latitude. The file names
+the expected topology and anchors 48 cubic guides to triangles. The
+binder blends controls by inverse squared distance on each unit sphere
+in rest space. Each hair and whisker keeps a triangle, barycentric
+weights and a rest point. The packed 64-byte records occupy about 5.1 MiB.
+
+The [puppy shader](assets/puppy.metal) poses 18,400 vertices in a Metal
+compute pass. The spine blends pelvis and shoulder transforms. The upper
+legs blend into the trunk, and the ears bend from the skull to the tips.
+The skin and coat read the same positions. Each strand uses the interpolated
+normal and comb to orient its curve. Nearby tips gather around a shared
+mesh corner. Five of the 36 layers provide shorter, softer underfur.
+The body is still a set of procedural patches. See [the fur notes](FUR.md)
+for reference material and limits.
 
 ## How the scene works
 

@@ -8,12 +8,17 @@ part of '../scene_metal.dart';
 /// functions. Each batch starts at instance zero and uses its own vertex entry.
 /// Both stages receive the same constants at buffer 0. With an overlay the
 /// final fragment function is resolveOverlay, with the overlay at texture 1.
+///
+/// Optional preparation runs once per frame before the strips. Its kernel
+/// writes one record per thread to buffer 1. The vertex stage reads those
+/// records at buffer 1 and immutable attachment data at buffer 2.
 final class MetalStrandLayer {
   MetalStrandLayer(
     this.backend,
     this.width,
     this.height, {
     required String source,
+    ({String kernel, int count, int stride, ByteData bindings})? preparation,
     required List<({String vertex, int vertices, int count})> batches,
   }) {
     for (final batch in batches) {
@@ -41,6 +46,29 @@ final class MetalStrandLayer {
       ),
     )!;
     final ctx = backend.context;
+    if (preparation != null) {
+      final spec = preparation;
+      if (spec.count <= 0 ||
+          spec.stride <= 0 ||
+          spec.bindings.lengthInBytes == 0 ||
+          spec.count > device.maxBufferLength ~/ spec.stride) {
+        throw ArgumentError('Invalid strand preparation buffers');
+      }
+      final kernel =
+          _library.makeFunction(name: spec.kernel) ??
+          (throw StateError('Missing ${spec.kernel}'));
+      final state =
+          device.makeComputePipelineState(function: kernel) ??
+          (throw StateError('Cannot create ${spec.kernel} pipeline'));
+      _preparation = (
+        state: state,
+        count: spec.count,
+        vertices:
+            ctx.createDeviceBuffer(.devicePrivate, spec.count * spec.stride)
+                as _Buffer,
+        bindings: ctx.createDeviceBufferWithCopy(spec.bindings) as _Buffer,
+      );
+    }
     _depth = ctx.createTexture(
       .deviceTransient,
       width,
@@ -68,6 +96,13 @@ final class MetalStrandLayer {
   late final Texture _depth, _samples;
   late final _Texture _resolved;
   final _outputs = <(PixelFormat, bool), MTLRenderPipelineState>{};
+  ({
+    MTLComputePipelineState state,
+    int count,
+    _Buffer vertices,
+    _Buffer bindings,
+  })?
+  _preparation;
   bool _busy = false;
 
   MTLRenderPipelineState _pipeline(
@@ -142,6 +177,23 @@ final class MetalStrandLayer {
     using((arena) {
       final ptr = arena<Float>(constants.length);
       ptr.asTypedList(constants.length).setAll(0, constants);
+      final prep = _preparation;
+      if (prep != null) {
+        final compute = commands.cmd.makeComputeCommandEncoder()!;
+        compute
+          ..setComputePipelineState(prep.state)
+          ..setBytes(ptr.cast(), length: constants.lengthInBytes, index: 0)
+          ..setBuffer(prep.vertices.native, offset: 0, index: 1)
+          ..dispatchThreads(
+            MTLSizeMake(prep.count, 1, 1),
+            threadsPerThreadgroup: MTLSizeMake(
+              prep.state.threadExecutionWidth,
+              1,
+              1,
+            ),
+          )
+          ..endEncoding();
+      }
       MTLRenderCommandEncoder begin(RenderTarget attachments, _Texture image) {
         final pass = commands.createRenderPass(attachments) as _Pass;
         return pass.encoder
@@ -179,6 +231,11 @@ final class MetalStrandLayer {
             ..setRenderPipelineState(_background)
             ..drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             ..setDepthStencilState(_depthState);
+      if (prep != null) {
+        encoder
+          ..setVertexBuffer(prep.vertices.native, offset: 0, index: 1)
+          ..setVertexBuffer(prep.bindings.native, offset: 0, index: 2);
+      }
       for (final (state, vertices, count) in _strips) {
         encoder
           ..setRenderPipelineState(state)
@@ -216,6 +273,11 @@ final class MetalStrandLayer {
 
   void dispose() {
     if (_busy) throw StateError('Drain the strand layer before disposal');
+    if (_preparation case final prep?) {
+      backend.host.releaseBuffer(prep.vertices);
+      backend.host.releaseBuffer(prep.bindings);
+      _preparation = null;
+    }
     for (final texture in [_samples, _depth, _resolved]) {
       backend.host.releaseTexture(texture);
     }

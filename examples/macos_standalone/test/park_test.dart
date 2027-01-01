@@ -15,6 +15,7 @@ import '../bin/downtown.dart' show flightSeconds;
 import '../bin/park.dart';
 import '../bin/park_grass.dart';
 import '../bin/park_puppy.dart';
+import '../bin/park_skin.dart';
 
 void main() {
   late final backend = installMetal(
@@ -61,6 +62,9 @@ void main() {
     );
     expect(coat.regions.length, 23);
     expect(coat.count, 82944);
+    expect(coat.topology, puppyTopology);
+    expect(coat.regions.expand((r) => r.guides).length, 48);
+    expect(coat.regions.fold<int>(0, (n, r) => n + r.undercoatLayers), 5);
     expect(coat.rootAt(0).region.surface, 'back');
     expect(coat.rootAt(coat.count - 1).region.surface, 'bridge');
     expect(puppyRegions(coat), contains('FurRegion'));
@@ -68,6 +72,52 @@ void main() {
       utf8.decode(bytes).replaceFirst('"back"', '"mane"'),
     );
     expect(() => puppyRegions(readGroom(unknown)), throwsFormatException);
+  });
+
+  test('skin bindings cover both strip faces, the wrap seam and pole fans', () {
+    double angle(double col) => col * math.pi / 16;
+    double latitude(double row) => math.sin((row / 24 - .5) * math.pi);
+    expect(puppyTriangle(angle(2.2), latitude(10.3)).indices, (322, 354, 323));
+    expect(puppyTriangle(angle(2.8), latitude(10.7)).indices, (354, 323, 355));
+    expect(puppyTriangle(angle(31.8), latitude(10.7)).indices, (383, 320, 352));
+    expect(puppyTriangle(2 * math.pi, 0).indices, puppyTriangle(0, 0).indices);
+    expect(puppyTriangle(0, -1).indices, (32, 1, 33));
+    expect(puppyTriangle(0, 1).indices, (736, 768, 737));
+    expect(puppyTriangle(0, -1).weights, (0, 1, 0));
+    expect(puppyTriangle(0, 1).weights, (0, 1, 0));
+  });
+
+  test('packed roots address live skin triangles and reject stale meshes', () {
+    final text = File('assets/puppy.groom.json').readAsStringSync();
+    final coat = readGroom(utf8.encode(text));
+    final data = puppyBindings(coat);
+    expect(data.lengthInBytes, (coat.count + whiskerCount) * 64);
+    final words = Uint32List.sublistView(data);
+    final floats = Float32List.sublistView(data);
+    for (var i = 0; i < coat.count + whiskerCount; i++) {
+      final j = 16 * i, bits = words[j];
+      final a = bits & 1023, b = (bits >> 10) & 1023, c = bits >> 20;
+      final sum = floats[j + 1] + floats[j + 2] + floats[j + 3];
+      if (a >= 800 ||
+          b >= 800 ||
+          c >= 800 ||
+          a == b ||
+          b == c ||
+          c == a ||
+          !sum.isFinite ||
+          (sum - 1).abs() > 1e-6) {
+        fail('Invalid triangle or weights for root $i');
+      }
+    }
+    for (final stale in [
+      text.replaceFirst(puppyTopology, 'another-layout'),
+      text.replaceFirst('[695, 727, 696]', '[695, 727, 799]'),
+    ]) {
+      expect(
+        () => puppyBindings(readGroom(utf8.encode(stale))),
+        throwsFormatException,
+      );
+    }
   });
 
   test('puppy stays in view, rests and closes its loop', () {

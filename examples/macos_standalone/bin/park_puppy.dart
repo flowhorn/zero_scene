@@ -36,14 +36,17 @@ String puppyRegions(SurfaceGroom groom) {
   for (final r in groom.regions) {
     final id = r.surface == 'bridge' ? 45 : _surfaces.indexOf(r.surface);
     if (id < 0) throw FormatException('Unknown puppy surface: ${r.surface}');
-    final entry =
+    final fields =
         '{$id, ${r.length}, ${r.loft}, ${r.clump}, '
-        '${r.guardFraction}, ${r.sheen}, ${r.transmission}}';
-    entries.addAll(List.filled(r.layers, entry));
+        '${r.guardFraction}, ${r.sheen}, ${r.transmission}';
+    for (int layer = 0; layer < r.layers; layer++) {
+      entries.add('$fields, ${layer < r.undercoatLayers ? 1 : 0}}');
+    }
   }
   return '''struct FurRegion {
     uint patch;
     float length, loft, clump, guardFraction, sheen, transmission;
+    uint undercoat;
   };
   constant FurRegion regions[] = { ${entries.join(', ')} };''';
 }

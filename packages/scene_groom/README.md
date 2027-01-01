@@ -48,8 +48,20 @@ uses longitude and sine latitude on moving patches.
 
 Apps can build these objects directly or use the optional
 [scene_formats_groom](../scene_formats_groom) reader and writer.
-Triangle attachments, authored guides, fur simulation and a Flutter GPU
-renderer remain future work.
+### Attaching to animated triangles
+
+Store a `TriangleBinding` per root and call `resolve` with the current
+skinned positions to follow a deforming triangle. The vertex order must
+match the rest mesh. Bind each `GroomGuide` to a triangle on the same
+surface. Build a `GuideField` per region with rest positions and use
+`controlsAt` to interpolate the curve at each rest root. Store those
+controls once. At draw time, transform the local curve and its derivative
+with the deformed root frame. See [the puppy binding code](../../examples/macos_standalone/bin/park_skin.dart)
+for an example that packs bindings for a GPU instead of resolving them in Dart.
+
+This package supplies the attachment and interpolation math. The host
+supplies the mesh, rig, animation and renderer. Physical fur simulation and
+a Flutter GPU renderer remain future work.
 
 Run `dart pub get` and `dart test` here to check the strand math. Use
 `dart test -p node` to check the seed sequence on JavaScript as well.

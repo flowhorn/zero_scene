@@ -13,6 +13,7 @@ import 'downtown.dart';
 import 'downtown_stats.dart';
 import 'park_grass.dart';
 import 'park_puppy.dart';
+import 'park_skin.dart';
 
 // An illustrative riverside lawn opposite Lower Manhattan, above the waves.
 // Use a local frame for the grass so its millimetre-wide tips stay stable.
@@ -73,6 +74,7 @@ Future<MetalStrandLayer> meadow(
   if (groom != null) {
     final puppyCoat = groom.profile;
     source.writeln(puppyRegions(groom));
+    source.writeln('constant uint whiskerOffset = ${groom.count}u;');
     source.writeln('constant uint coatCount = ${puppyCoat.count}u;');
     source.writeln('constant StrandField coat = ${strandField(puppyCoat)};');
     source.writeln(await shader('puppy'));
@@ -82,6 +84,14 @@ Future<MetalStrandLayer> meadow(
     width,
     height,
     source: source.toString(),
+    preparation: groom == null
+        ? null
+        : (
+            kernel: 'skinPuppy',
+            count: skinVertices,
+            stride: 64,
+            bindings: puppyBindings(groom),
+          ),
     batches: [
       for (final entry in parkGrass.entries)
         (
@@ -98,7 +108,7 @@ Future<MetalStrandLayer> meadow(
       (vertex: 'flowers', vertices: 10, count: 720 * 16),
       if (groom != null) ...[
         (vertex: 'puppySkin', vertices: 66, count: 46 * 24),
-        (vertex: 'puppyWhisker', vertices: 10, count: 24),
+        (vertex: 'puppyWhisker', vertices: 10, count: whiskerCount),
         (
           vertex: 'puppyFur',
           vertices: groom.profile.verticesPerStrip,

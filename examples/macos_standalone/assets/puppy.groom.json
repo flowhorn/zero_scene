@@ -1,38 +1,197 @@
 {
   "format": "scene.groom",
-  "version": 1,
+  "version": 2,
+  "topology": "park.puppy.32x24.v1",
   "grid": {
-    "columns": 64, "rows": 36, "firstSeed": 620000,
-    "x": 0, "z": -1, "width": 6.283185307179586, "depth": 2
+    "columns": 64,
+    "rows": 36,
+    "firstSeed": 620000,
+    "x": 0,
+    "z": -1,
+    "width": 6.283185307179586,
+    "depth": 2
   },
   "profile": {
-    "segments": 2, "rootRadius": 0.00121, "tipRatio": 0.038,
-    "taperPower": 1.55, "lean": 0.17, "shortening": 0.21,
-    "colorA": [0.675, 0.379, 0.16], "colorB": [0.996, 0.798, 0.523]
+    "segments": 3,
+    "rootRadius": 0.00113,
+    "tipRatio": 0.038,
+    "taperPower": 1.55,
+    "lean": 0.17,
+    "shortening": 0.21,
+    "colorA": [
+      0.675,
+      0.379,
+      0.16
+    ],
+    "colorB": [
+      0.996,
+      0.798,
+      0.523
+    ]
   },
   "regions": [
-    {"surface": "back", "layers": 5, "length": 0.022, "loft": 0.46, "clump": 0.53, "guardFraction": 0.094, "sheen": 0.54, "transmission": 0.24},
-    {"surface": "ruff", "layers": 3, "length": 0.031, "loft": 0.58, "clump": 0.67, "guardFraction": 0.092, "sheen": 0.48, "transmission": 0.41},
-    {"surface": "haunch", "layers": 2, "length": 0.021, "loft": 0.52, "clump": 0.52, "guardFraction": 0.08, "sheen": 0.51, "transmission": 0.23},
-    {"surface": "head", "layers": 4, "length": 0.014, "loft": 0.39, "clump": 0.39, "guardFraction": 0.071, "sheen": 0.42, "transmission": 0.29},
-    {"surface": "leftEar", "layers": 2, "length": 0.029, "loft": 0.36, "clump": 0.83, "guardFraction": 0.09, "sheen": 0.69, "transmission": 0.32},
-    {"surface": "rightEar", "layers": 2, "length": 0.029, "loft": 0.36, "clump": 0.83, "guardFraction": 0.09, "sheen": 0.69, "transmission": 0.32},
-    {"surface": "leftMuzzle", "layers": 1, "length": 0.004, "loft": 0.36, "clump": 0.18, "guardFraction": 0.012, "sheen": 0.23, "transmission": 0.18},
-    {"surface": "rightMuzzle", "layers": 1, "length": 0.004, "loft": 0.36, "clump": 0.18, "guardFraction": 0.012, "sheen": 0.23, "transmission": 0.18},
-    {"surface": "chin", "layers": 1, "length": 0.007, "loft": 0.41, "clump": 0.26, "guardFraction": 0.041, "sheen": 0.32, "transmission": 0.21},
-    {"surface": "tail", "layers": 2, "length": 0.035, "loft": 0.68, "clump": 0.78, "guardFraction": 0.13, "sheen": 0.61, "transmission": 0.58},
-    {"surface": "leftFrontUpper", "layers": 1, "length": 0.016, "loft": 0.43, "clump": 0.52, "guardFraction": 0.062, "sheen": 0.5, "transmission": 0.3},
-    {"surface": "leftFrontLower", "layers": 1, "length": 0.009, "loft": 0.42, "clump": 0.32, "guardFraction": 0.034, "sheen": 0.42, "transmission": 0.21},
-    {"surface": "leftFrontPaw", "layers": 1, "length": 0.006, "loft": 0.42, "clump": 0.31, "guardFraction": 0.03, "sheen": 0.37, "transmission": 0.22},
-    {"surface": "rightFrontUpper", "layers": 1, "length": 0.016, "loft": 0.43, "clump": 0.52, "guardFraction": 0.062, "sheen": 0.5, "transmission": 0.3},
-    {"surface": "rightFrontLower", "layers": 1, "length": 0.009, "loft": 0.42, "clump": 0.32, "guardFraction": 0.034, "sheen": 0.42, "transmission": 0.21},
-    {"surface": "rightFrontPaw", "layers": 1, "length": 0.006, "loft": 0.42, "clump": 0.31, "guardFraction": 0.03, "sheen": 0.37, "transmission": 0.22},
-    {"surface": "leftHindUpper", "layers": 1, "length": 0.016, "loft": 0.43, "clump": 0.52, "guardFraction": 0.062, "sheen": 0.5, "transmission": 0.3},
-    {"surface": "leftHindLower", "layers": 1, "length": 0.009, "loft": 0.42, "clump": 0.32, "guardFraction": 0.034, "sheen": 0.42, "transmission": 0.21},
-    {"surface": "leftHindPaw", "layers": 1, "length": 0.006, "loft": 0.42, "clump": 0.31, "guardFraction": 0.03, "sheen": 0.37, "transmission": 0.22},
-    {"surface": "rightHindUpper", "layers": 1, "length": 0.016, "loft": 0.43, "clump": 0.52, "guardFraction": 0.062, "sheen": 0.5, "transmission": 0.3},
-    {"surface": "rightHindLower", "layers": 1, "length": 0.009, "loft": 0.42, "clump": 0.32, "guardFraction": 0.034, "sheen": 0.42, "transmission": 0.21},
-    {"surface": "rightHindPaw", "layers": 1, "length": 0.006, "loft": 0.42, "clump": 0.31, "guardFraction": 0.03, "sheen": 0.37, "transmission": 0.22},
-    {"surface": "bridge", "layers": 1, "length": 0.004, "loft": 0.32, "clump": 0.15, "guardFraction": 0.02, "sheen": 0.28, "transmission": 0.16}
+    {
+      "surface": "back", "undercoatLayers": 2, "layers": 5, "length": 0.022, "loft": 0.46, "clump": 0.53, "guardFraction": 0.094, "sheen": 0.54, "transmission": 0.24,
+      "guides": [
+        {"triangle": [695, 727, 696], "weights": [0.34, 0.33, 0.33], "first": [0.23, 0.18, 0], "second": [0.66, 0.25, 0.04], "tip": [1.14, 0.2, 0.01]},
+        {"triangle": [520, 552, 521], "weights": [0.34, 0.33, 0.33], "first": [0.13, 0.19, 0], "second": [0.64, 0.34, 0], "tip": [1, 0.26, 0]},
+        {"triangle": [352, 384, 353], "weights": [0.34, 0.33, 0.33], "first": [0.16, 0.19, 0], "second": [0.61, 0.36, 0.15], "tip": [1.04, 0.22, 0.21]},
+        {"triangle": [368, 400, 369], "weights": [0.34, 0.33, 0.33], "first": [0.16, 0.19, 0], "second": [0.61, 0.36, -0.15], "tip": [1.04, 0.22, -0.21]},
+        {"triangle": [150, 182, 151], "weights": [0.34, 0.33, 0.33], "first": [0.17, 0.23, 0], "second": [0.54, 0.37, 0], "tip": [0.99, 0.23, 0]}
+      ]
+    },
+    {
+      "surface": "ruff", "undercoatLayers": 1, "layers": 3, "length": 0.031, "loft": 0.58, "clump": 0.67, "guardFraction": 0.092, "sheen": 0.48, "transmission": 0.41,
+      "guides": [
+        {"triangle": [552, 584, 553], "weights": [0.34, 0.33, 0.33], "first": [0.19, 0.25, 0], "second": [0.66, 0.43, 0], "tip": [1.15, 0.42, 0]},
+        {"triangle": [200, 232, 201], "weights": [0.34, 0.33, 0.33], "first": [0.2, 0.29, 0], "second": [0.82, 0.74, 0.03], "tip": [1.32, 0.42, 0]},
+        {"triangle": [352, 384, 353], "weights": [0.34, 0.33, 0.33], "first": [0.15, 0.29, 0.03], "second": [0.74, 0.51, 0.26], "tip": [1.2, 0.29, 0.33]},
+        {"triangle": [368, 400, 369], "weights": [0.34, 0.33, 0.33], "first": [0.15, 0.29, -0.03], "second": [0.74, 0.51, -0.26], "tip": [1.2, 0.29, -0.33]}
+      ]
+    },
+    {
+      "surface": "haunch", "undercoatLayers": 1, "layers": 2, "length": 0.021, "loft": 0.52, "clump": 0.52, "guardFraction": 0.08, "sheen": 0.51, "transmission": 0.23,
+      "guides": [
+        {"triangle": [344, 376, 345], "weights": [0.34, 0.33, 0.33], "first": [0.18, 0.27, 0], "second": [0.68, 0.54, 0.11], "tip": [1.24, 0.38, 0.16]},
+        {"triangle": [456, 488, 457], "weights": [0.34, 0.33, 0.33], "first": [0.21, 0.15, 0], "second": [0.55, 0.29, 0], "tip": [0.91, 0.19, 0]}
+      ]
+    },
+    {
+      "surface": "head", "layers": 4, "length": 0.014, "loft": 0.39, "clump": 0.39, "guardFraction": 0.071, "sheen": 0.42, "transmission": 0.29,
+      "guides": [
+        {"triangle": [680, 712, 681], "weights": [0.34, 0.33, 0.33], "first": [0.13, 0.31, 0], "second": [0.65, 0.55, 0], "tip": [1.22, 0.39, 0]},
+        {"triangle": [392, 424, 393], "weights": [0.34, 0.33, 0.33], "first": [0.15, 0.1, 0], "second": [0.43, 0.2, 0], "tip": [0.78, 0.11, 0]},
+        {"triangle": [536, 568, 537], "weights": [0.34, 0.33, 0.33], "first": [0.24, 0.23, 0], "second": [0.64, 0.47, 0], "tip": [1.19, 0.32, 0]},
+        {"triangle": [323, 355, 324], "weights": [0.34, 0.33, 0.33], "first": [0.21, 0.2, 0], "second": [0.65, 0.35, 0.28], "tip": [1.11, 0.26, 0.42]},
+        {"triangle": [333, 365, 334], "weights": [0.34, 0.33, 0.33], "first": [0.21, 0.2, 0], "second": [0.65, 0.35, -0.28], "tip": [1.11, 0.26, -0.42]}
+      ]
+    },
+    {
+      "surface": "leftEar", "layers": 2, "length": 0.029, "loft": 0.36, "clump": 0.83, "guardFraction": 0.09, "sheen": 0.69, "transmission": 0.32,
+      "guides": [
+        {"triangle": [584, 616, 585], "weights": [0.34, 0.33, 0.33], "first": [0.23, 0.15, 0], "second": [0.71, 0.32, -0.16], "tip": [1.03, 0.18, -0.28]},
+        {"triangle": [600, 632, 601], "weights": [0.34, 0.33, 0.33], "first": [0.23, 0.15, 0], "second": [0.71, 0.32, -0.16], "tip": [1.03, 0.18, -0.28]},
+        {"triangle": [200, 232, 201], "weights": [0.34, 0.33, 0.33], "first": [0.31, 0.2, -0.13], "second": [0.96, 0.28, -0.20800000000000002], "tip": [1.43, 0.16, 0.13]},
+        {"triangle": [216, 248, 217], "weights": [0.34, 0.33, 0.33], "first": [0.31, 0.2, 0.18], "second": [0.96, 0.28, 0.288], "tip": [1.43, 0.16, -0.18]}
+      ]
+    },
+    {
+      "surface": "rightEar", "layers": 2, "length": 0.029, "loft": 0.36, "clump": 0.83, "guardFraction": 0.09, "sheen": 0.69, "transmission": 0.32,
+      "guides": [
+        {"triangle": [584, 616, 585], "weights": [0.34, 0.33, 0.33], "first": [0.23, 0.15, 0], "second": [0.71, 0.32, 0.16], "tip": [1.03, 0.18, 0.28]},
+        {"triangle": [600, 632, 601], "weights": [0.34, 0.33, 0.33], "first": [0.23, 0.15, 0], "second": [0.71, 0.32, 0.16], "tip": [1.03, 0.18, 0.28]},
+        {"triangle": [200, 232, 201], "weights": [0.34, 0.33, 0.33], "first": [0.31, 0.2, 0.13], "second": [0.96, 0.28, 0.20800000000000002], "tip": [1.43, 0.16, -0.13]},
+        {"triangle": [216, 248, 217], "weights": [0.34, 0.33, 0.33], "first": [0.31, 0.2, -0.18], "second": [0.96, 0.28, -0.288], "tip": [1.43, 0.16, 0.18]}
+      ]
+    },
+    {
+      "surface": "leftMuzzle", "layers": 1, "length": 0.004, "loft": 0.36, "clump": 0.18, "guardFraction": 0.012, "sheen": 0.23, "transmission": 0.18,
+      "guides": [
+        {"triangle": [392, 424, 393], "weights": [0.34, 0.33, 0.33], "first": [0.15, 0.19, 0], "second": [0.53, 0.32, 0], "tip": [0.82, 0.22, 0]}
+      ]
+    },
+    {
+      "surface": "rightMuzzle", "layers": 1, "length": 0.004, "loft": 0.36, "clump": 0.18, "guardFraction": 0.012, "sheen": 0.23, "transmission": 0.18,
+      "guides": [
+        {"triangle": [392, 424, 393], "weights": [0.34, 0.33, 0.33], "first": [0.15, 0.19, 0], "second": [0.53, 0.32, 0], "tip": [0.82, 0.22, 0]}
+      ]
+    },
+    {
+      "surface": "chin", "layers": 1, "length": 0.007, "loft": 0.41, "clump": 0.26, "guardFraction": 0.041, "sheen": 0.32, "transmission": 0.21,
+      "guides": [
+        {"triangle": [392, 424, 393], "weights": [0.34, 0.33, 0.33], "first": [0.15, 0.19, 0], "second": [0.53, 0.32, 0], "tip": [0.82, 0.22, 0]}
+      ]
+    },
+    {
+      "surface": "tail", "undercoatLayers": 1, "layers": 2, "length": 0.035, "loft": 0.68, "clump": 0.78, "guardFraction": 0.13, "sheen": 0.61, "transmission": 0.58,
+      "guides": [
+        {"triangle": [160, 192, 161], "weights": [0.34, 0.33, 0.33], "first": [0.28, 0.26, 0], "second": [0.67, 0.51, 0], "tip": [1.02, 0.37, 0]},
+        {"triangle": [376, 408, 377], "weights": [0.34, 0.33, 0.33], "first": [0.19, 0.34, 0], "second": [0.71, 0.85, 0.16], "tip": [1.24, 0.74, 0.17]},
+        {"triangle": [456, 488, 457], "weights": [0.34, 0.33, 0.33], "first": [0.27, 0.26, 0], "second": [0.82, 0.53, 0], "tip": [1.15, 0.33, 0]},
+        {"triangle": [640, 672, 641], "weights": [0.34, 0.33, 0.33], "first": [0.34, 0.14, 0], "second": [0.91, 0.37, 0], "tip": [1.26, 0.19, 0]}
+      ]
+    },
+    {
+      "surface": "leftFrontUpper", "layers": 1, "length": 0.016, "loft": 0.43, "clump": 0.52, "guardFraction": 0.062, "sheen": 0.5, "transmission": 0.3,
+      "guides": [
+        {"triangle": [344, 376, 345], "weights": [0.34, 0.33, 0.33], "first": [0.18, 0.27, 0], "second": [0.68, 0.54, -0.11], "tip": [1.24, 0.38, -0.16]},
+        {"triangle": [456, 488, 457], "weights": [0.34, 0.33, 0.33], "first": [0.21, 0.15, 0], "second": [0.55, 0.29, 0], "tip": [0.91, 0.19, 0]}
+      ]
+    },
+    {
+      "surface": "leftFrontLower", "layers": 1, "length": 0.009, "loft": 0.42, "clump": 0.32, "guardFraction": 0.034, "sheen": 0.42, "transmission": 0.21,
+      "guides": [
+        {"triangle": [392, 424, 393], "weights": [0.34, 0.33, 0.33], "first": [0.19, 0.18, 0], "second": [0.56, 0.31, 0], "tip": [0.89, 0.2, 0]}
+      ]
+    },
+    {
+      "surface": "leftFrontPaw", "layers": 1, "length": 0.006, "loft": 0.42, "clump": 0.31, "guardFraction": 0.03, "sheen": 0.37, "transmission": 0.22,
+      "guides": [
+        {"triangle": [392, 424, 393], "weights": [0.34, 0.33, 0.33], "first": [0.19, 0.18, 0], "second": [0.56, 0.31, 0], "tip": [0.89, 0.2, 0]}
+      ]
+    },
+    {
+      "surface": "rightFrontUpper", "layers": 1, "length": 0.016, "loft": 0.43, "clump": 0.52, "guardFraction": 0.062, "sheen": 0.5, "transmission": 0.3,
+      "guides": [
+        {"triangle": [344, 376, 345], "weights": [0.34, 0.33, 0.33], "first": [0.18, 0.27, 0], "second": [0.68, 0.54, 0.11], "tip": [1.24, 0.38, 0.16]},
+        {"triangle": [456, 488, 457], "weights": [0.34, 0.33, 0.33], "first": [0.21, 0.15, 0], "second": [0.55, 0.29, 0], "tip": [0.91, 0.19, 0]}
+      ]
+    },
+    {
+      "surface": "rightFrontLower", "layers": 1, "length": 0.009, "loft": 0.42, "clump": 0.32, "guardFraction": 0.034, "sheen": 0.42, "transmission": 0.21,
+      "guides": [
+        {"triangle": [392, 424, 393], "weights": [0.34, 0.33, 0.33], "first": [0.19, 0.18, 0], "second": [0.56, 0.31, 0], "tip": [0.89, 0.2, 0]}
+      ]
+    },
+    {
+      "surface": "rightFrontPaw", "layers": 1, "length": 0.006, "loft": 0.42, "clump": 0.31, "guardFraction": 0.03, "sheen": 0.37, "transmission": 0.22,
+      "guides": [
+        {"triangle": [392, 424, 393], "weights": [0.34, 0.33, 0.33], "first": [0.19, 0.18, 0], "second": [0.56, 0.31, 0], "tip": [0.89, 0.2, 0]}
+      ]
+    },
+    {
+      "surface": "leftHindUpper", "layers": 1, "length": 0.016, "loft": 0.43, "clump": 0.52, "guardFraction": 0.062, "sheen": 0.5, "transmission": 0.3,
+      "guides": [
+        {"triangle": [344, 376, 345], "weights": [0.34, 0.33, 0.33], "first": [0.18, 0.27, 0], "second": [0.68, 0.54, -0.11], "tip": [1.24, 0.38, -0.16]},
+        {"triangle": [456, 488, 457], "weights": [0.34, 0.33, 0.33], "first": [0.21, 0.15, 0], "second": [0.55, 0.29, 0], "tip": [0.91, 0.19, 0]}
+      ]
+    },
+    {
+      "surface": "leftHindLower", "layers": 1, "length": 0.009, "loft": 0.42, "clump": 0.32, "guardFraction": 0.034, "sheen": 0.42, "transmission": 0.21,
+      "guides": [
+        {"triangle": [392, 424, 393], "weights": [0.34, 0.33, 0.33], "first": [0.19, 0.18, 0], "second": [0.56, 0.31, 0], "tip": [0.89, 0.2, 0]}
+      ]
+    },
+    {
+      "surface": "leftHindPaw", "layers": 1, "length": 0.006, "loft": 0.42, "clump": 0.31, "guardFraction": 0.03, "sheen": 0.37, "transmission": 0.22,
+      "guides": [
+        {"triangle": [392, 424, 393], "weights": [0.34, 0.33, 0.33], "first": [0.19, 0.18, 0], "second": [0.56, 0.31, 0], "tip": [0.89, 0.2, 0]}
+      ]
+    },
+    {
+      "surface": "rightHindUpper", "layers": 1, "length": 0.016, "loft": 0.43, "clump": 0.52, "guardFraction": 0.062, "sheen": 0.5, "transmission": 0.3,
+      "guides": [
+        {"triangle": [344, 376, 345], "weights": [0.34, 0.33, 0.33], "first": [0.18, 0.27, 0], "second": [0.68, 0.54, 0.11], "tip": [1.24, 0.38, 0.16]},
+        {"triangle": [456, 488, 457], "weights": [0.34, 0.33, 0.33], "first": [0.21, 0.15, 0], "second": [0.55, 0.29, 0], "tip": [0.91, 0.19, 0]}
+      ]
+    },
+    {
+      "surface": "rightHindLower", "layers": 1, "length": 0.009, "loft": 0.42, "clump": 0.32, "guardFraction": 0.034, "sheen": 0.42, "transmission": 0.21,
+      "guides": [
+        {"triangle": [392, 424, 393], "weights": [0.34, 0.33, 0.33], "first": [0.19, 0.18, 0], "second": [0.56, 0.31, 0], "tip": [0.89, 0.2, 0]}
+      ]
+    },
+    {
+      "surface": "rightHindPaw", "layers": 1, "length": 0.006, "loft": 0.42, "clump": 0.31, "guardFraction": 0.03, "sheen": 0.37, "transmission": 0.22,
+      "guides": [
+        {"triangle": [392, 424, 393], "weights": [0.34, 0.33, 0.33], "first": [0.19, 0.18, 0], "second": [0.56, 0.31, 0], "tip": [0.89, 0.2, 0]}
+      ]
+    },
+    {
+      "surface": "bridge", "layers": 1, "length": 0.004, "loft": 0.32, "clump": 0.15, "guardFraction": 0.02, "sheen": 0.28, "transmission": 0.16,
+      "guides": [
+        {"triangle": [392, 424, 393], "weights": [0.34, 0.33, 0.33], "first": [0.15, 0.19, 0], "second": [0.53, 0.32, 0], "tip": [0.82, 0.22, 0]}
+      ]
+    }
   ]
 }
