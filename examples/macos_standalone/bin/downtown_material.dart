@@ -453,6 +453,54 @@ float3 bounce(float3 o,float3 r,float3 env,float distance,constant Textures& t){
   return mix(secondary,env,smoothstep(63.,850.,hi));
 }
 
+#ifdef MATERIAL_LOD
+// Coarse roof samples retain the darker city reflected in low glass.
+// Skip the secondary wall-plane search and second facade evaluation.
+float3 distantReflection(float3 p,float3 r,float3 sky,constant Textures& t){
+  float distance=7.;
+  for(int i=0;i<7;i++){
+    float3 q=p+distance*r;
+    if(q.y<0.)return float3(.048,.056,.067);
+    if(roof(q.xz,t)>q.y+.8){
+      float3 building=mix(float3(.036,.054,.072),float3(.145,.168,.184),smoothstep(5.,155.,q.y));
+      return mix(building,sky,smoothstep(85.,560.,distance));
+    }
+    distance*=2.;
+  }
+  return sky;
+}
+// At several hundred metres a pane covers only a few pixels. Filter the
+// photograph once and approximate room detail and secondary reflections.
+float3 distantFacade(float3 p,float3 n,float3 v,uint family,float id,float width,
+    float3 skyLight,float3 direct,bool primary,constant Textures& t){
+  float2 metres=float2(dot(p.xz,float2(n.z,-n.x)),-p.y);
+  float style=hash(float2(id,3)),hue=hash(float2(id,27));
+  bool office=family==0u || family==4u;
+  float2 size=office?float2(1.28+.58*style,3.54+.7*hue):float2(3.42+style,3.17+.54*hue);
+  float2 grid=metres/size+float2(fract(id*.37),.05);
+  float2 local=fract(grid);
+  float2 uv=metres/float2(9.3,17.1)+fract(id*.37);
+  if(family==4u)uv=fract(uv*.57)*float2(.45,.63)+float2(.03,.07);
+  if(!office)uv=grid/(family==2u?float2(3,4):float2(5,5));
+  uint layer=family==3u?1u:family;
+  float3 src=t.facade.sample(panels,uv,layer,level(log2(1+width*42))).rgb;
+  float3 trim=mix(float3(.14,.235,.29),float3(.33,.355,.36),style);
+  float3 albedo=office?trim*(.45+.56*src.b):src;
+  float pane=office?.75:.22;
+  if(office){
+    float edge=max(abs(local.x-.5),abs(local.y-.5));
+    float joint=smoothstep(.395,.50,edge);
+    albedo=mix(albedo,float3(.22+.23*hue),joint);
+    pane*=1.-joint*.79;
+  }
+  float3 base=pow(albedo,float3(2.2));
+  float3 r=reflect(-v,n);
+  float3 env=radiance(r,t);
+  if(pane>.06 && primary)env=distantReflection(p+n*1.85,r,env,t);
+  float fresnel=.04+.162*pane+.72*pow(1.-saturate(dot(n,v)),5.);
+  return base*(skyLight+direct/pi)*(1.-.44*pane)+env*fresnel*(.20+.86*pane);
+}
+#endif
 fragment float4 meshFragment(Surface in [[stage_in]],constant Frame& frame [[buffer(1)]],
     constant Textures& t [[buffer(2)]]){
   applyPageLod(in);
@@ -521,6 +569,12 @@ fragment float4 meshFragment(Surface in [[stage_in]],constant Frame& frame [[buf
     return float4(film(aerial(finish*(skyLight+direct/pi),d,-v)),1);
   }
   float footprint=clamp(length(fwidth(p))*.54,.003,1.6);
+#ifdef MATERIAL_LOD
+  float fade=smoothstep(340.,520.,d);
+  float3 distant=float3(0);
+  if(fade>0.)distant=distantFacade(p,n,v,family,id,footprint,skyLight,direct,in.mirror>0,t);
+  if(fade>=1.)return float4(film(aerial(distant,d,-v)),1);
+#endif
   Finish f=facade(p,n,family,id,footprint,t);
   float pane=f.glass;
   float blind=hash(f.panel+id);
@@ -549,11 +603,23 @@ fragment float4 meshFragment(Surface in [[stage_in]],constant Frame& frame [[buf
   float3 glassNormal=normalize(n+float3(tangent.x*warp.x,warp.y,tangent.y*warp.x)*pane);
   float3 r=reflect(-v,glassNormal);
   float3 environment=radiance(r,t);
+#ifdef MATERIAL_LOD
+  float reflectionFade=smoothstep(180.,310.,d);
+  if(in.mirror>0 && pane>.06){
+    float3 nearColor=reflectionFade<1.?bounce(o,r,environment,d,t):environment;
+    float3 farColor=reflectionFade>0.?distantReflection(o,r,environment,t):environment;
+    environment=mix(nearColor,farColor,reflectionFade);
+  }
+#else
   if(in.mirror>0 && pane>.06)environment=bounce(o,r,environment,d,t);
+#endif
   float3 fresnel=f0+(1-f0)*pow(1-ndv,5.);
   float3 tint=mix(float3(.68,.845,.94),float3(.925,.93,.91),hash(float2(6,id)));
   c+=environment*tint*fresnel*(.25+pane*1.04)*(.85+.26*blind);
   c+=float3(.12,.078,.035)*step(.979,blind)*pane*(1-frameShade);
+#ifdef MATERIAL_LOD
+  c=mix(c,distant,fade);
+#endif
   return float4(film(aerial(c,d,-v)),1);
 }
 ''';

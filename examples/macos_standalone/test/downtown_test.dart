@@ -20,6 +20,18 @@ void main() {
     engine: Directory('../../packages/scene3d'),
     optimizations: MetalOptimization.values,
   );
+  test('downtown switches isolate a variant and can override the defaults', () {
+    expect(downtownOptions([]), downtownDefaults);
+    expect(downtownOptions(['--baseline']), isEmpty);
+    for (final opt in DowntownOptimization.values) {
+      expect(downtownOptions(['--baseline', '--${opt.flag}']), [opt]);
+      expect(
+        downtownOptions(['--all-optimizations', '--no-${opt.flag}']),
+        DowntownOptimization.values.where((o) => o != opt),
+      );
+    }
+  });
+
   test('the river animates with a stationary camera', () async {
     const width = 320, height = 180;
     final scene = await Downtown.load(backend, width: width, height: height);
@@ -181,6 +193,45 @@ void main() {
     expect(mask.length, greaterThan(1000));
     expect(mask.skip(1), everyElement(3));
   });
+
+  test(
+    'the smaller proxies preserve all cluster offsets and conservative bounds',
+    () {
+      final base = asset('base'), simple = asset('simple');
+      final bounds = Float32List.sublistView(asset('bounds'));
+      final groups = Uint32List.sublistView(asset('groups'));
+      expect(simple.length, base.length);
+      final vertices = ByteData.sublistView(simple);
+      var changed = 0;
+      for (int i = 0; i < groups.length; i++) {
+        final at = i * 8;
+        if (bounds[at + 6] > 0) continue;
+        final start = bounds[at + 7].toInt() * 12;
+        var different = false;
+        for (int k = start; k < start + 96 * 12; k++) {
+          if (simple[k] != base[k]) {
+            different = true;
+            break;
+          }
+        }
+        if (!different) continue;
+        changed++;
+        expect(groups[i], greaterThan(0));
+        final center = Vector3(bounds[at], bounds[at + 1], bounds[at + 2]);
+        for (int k = start; k < start + 96 * 12; k += 12) {
+          final p = Vector3(
+            vertices.getInt16(k, Endian.little) * .05,
+            vertices.getInt16(k + 2, Endian.little) * .05,
+            vertices.getInt16(k + 4, Endian.little) * .05,
+          );
+          if (center.distanceTo(p) > bounds[at + 3]) {
+            fail('Proxy outside cluster $i');
+          }
+        }
+      }
+      expect(changed, greaterThan(300));
+    },
+  );
 
   test('street index only references normalized, finite road segments', () {
     final ground = asset('ground'),
@@ -362,6 +413,150 @@ void main() {
       await check([0, 1, 3]);
       weights.setAll(0, [1, 0]);
       await check([1, 2]);
+    },
+  );
+
+  test(
+    'hysteresis holds coverage under jitter and releases outside the band',
+    () {
+      double at(double last, double ratio) =>
+          stableCoverage(last, ratio, .09, .025);
+      final half = at(-1, 1);
+      expect(half, closeTo(.5, .0001));
+      expect(at(half, 1.02), half);
+      expect(at(half, .98), half);
+      expect(at(half, 1.16), 1);
+      expect(at(half, .84), 0);
+      expect(at(half, double.infinity), 1);
+    },
+  );
+
+  test(
+    'GPU sphere selection bypasses Dart and reacts to a moving camera',
+    () async {
+      final data = pages(
+        pinDetail: true,
+        read: (_) async => Uint8List(36),
+        lod: MetalMeshletLod(
+          groups: Uint32List.fromList([1, 1, 2, 2]),
+          count: 2,
+          coverage: (_) => throw StateError('Unexpected CPU selection'),
+          gpu: MetalScreenLod(
+            spheres: Float32List.fromList([0, 0, 0, 1, 0, 0, 0, 4]),
+            threshold: .1,
+            blend: .09,
+            hysteresis: .025,
+          ),
+        ),
+      );
+      final renderer = MetalMeshletRenderer(
+        backend,
+        data.scene,
+        width: 32,
+        height: 32,
+        pages: data,
+      );
+      addTearDown(renderer.dispose);
+      final target = backend.context.createTexture(.devicePrivate, 32, 32);
+      addTearDown(() => backend.host.releaseTexture(target));
+      Future<void> check(double distance, List<int> ids) => renderer.draw(
+        target,
+        MeshletCamera(
+          viewProjection: Matrix4.identity(),
+          eye: Vector3(0, 0, distance),
+          seconds: 0,
+        ),
+        inspect: (groups) => expect(groups.single, unorderedEquals(ids)),
+      );
+      await check(20, [0, 3]);
+      await check(10, [0, 1, 3]);
+      await check(1, [1, 3]);
+      await check(80, [0, 2]);
+    },
+  );
+
+  test(
+    'current-frame Hi-Z only culls behind opaque buildings at odd target sizes',
+    () async {
+      Uint8List triangle(int size, int z, int tag) {
+        final bytes = ByteData(36);
+        for (final (i, (x, y)) in [
+          (-size, -size),
+          (size, -size),
+          (0, size),
+        ].indexed) {
+          bytes
+            ..setInt16(12 * i, x, Endian.little)
+            ..setInt16(12 * i + 2, y, Endian.little)
+            ..setInt16(12 * i + 4, z, Endian.little)
+            ..setUint16(12 * i + 6, tag, Endian.little);
+        }
+        return bytes.buffer.asUint8List();
+      }
+
+      for (final tag in [1, 8]) {
+        final data = MetalMeshletPages(
+          bounds: Float32List.fromList([
+            0,
+            0,
+            0,
+            2,
+            0,
+            0,
+            -1,
+            0,
+            0,
+            0,
+            -.5,
+            1.5,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            .5,
+            .08,
+            0,
+            0,
+            1,
+            3,
+          ]),
+          base: Uint8List(36),
+          pageSizes: [72],
+          pinDetail: true,
+          triangles: 1,
+          readPage: (_) async => Uint8List.fromList([
+            ...triangle(20, -10, tag),
+            ...triangle(1, 10, 1),
+          ]),
+        );
+        final renderer = MetalMeshletRenderer(
+          backend,
+          data.scene,
+          width: 197,
+          height: 117,
+          pages: data,
+          hiZ: true,
+        );
+        addTearDown(renderer.dispose);
+        final target = backend.context.createTexture(.devicePrivate, 197, 117);
+        addTearDown(() => backend.host.releaseTexture(target));
+        for (final z in [1.0, -1.0, 1.0]) {
+          await renderer.draw(
+            target,
+            MeshletCamera(
+              viewProjection: Matrix4.diagonal3Values(1, 1, z),
+              eye: Vector3.zero(),
+              seconds: 0,
+            ),
+            inspect: (groups) => expect(
+              groups.single,
+              unorderedEquals(z > 0 && tag == 1 ? [1] : [1, 2]),
+            ),
+          );
+        }
+      }
     },
   );
 

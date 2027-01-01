@@ -45,9 +45,15 @@ Future<void> main(List<String> args) async {
   final samples = <List<num>>[];
   final frames = <List<num?>>[];
   bool stream = false;
+  var options = downtownDefaults;
   if (profile != null) {
     final data = jsonDecode(await File(profile).readAsString());
     stream = data['stream'] == true;
+    // Older profiles predate these switches and used the CPU baseline.
+    options = [
+      for (final name in (data['optimizations'] as List? ?? const []))
+        DowntownOptimization.values.byName(name as String),
+    ];
     if (data['width'] != width ||
         data['height'] != height ||
         data['durationUs'] != flightSeconds * 1000000 ||
@@ -81,6 +87,7 @@ Future<void> main(List<String> args) async {
     width: width,
     height: height,
     stream: stream,
+    options: options,
   );
   final renderer = city.renderer;
   final color = backend.context.createTexture(.devicePrivate, width, height);

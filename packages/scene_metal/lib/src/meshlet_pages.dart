@@ -1,5 +1,18 @@
 part of '../scene_metal.dart';
 
+/// GPU equivalent of the two-level perspective selector. Spheres are packed
+/// as world-space center.xyz and radius. Both ranges are relative to threshold.
+final class MetalScreenLod {
+  const MetalScreenLod({
+    required this.spheres,
+    required this.threshold,
+    required this.blend,
+    required this.hysteresis,
+  });
+  final Float32List spheres;
+  final double threshold, blend, hysteresis;
+}
+
 /// One-based object IDs shared by the coarse and detailed cluster rows.
 /// Zero keeps the highest resident detail. Coverage is copied on submission.
 final class MetalMeshletLod {
@@ -7,7 +20,11 @@ final class MetalMeshletLod {
     required this.groups,
     required this.count,
     required this.coverage,
+    this.gpu,
   });
+
+  /// When present, run selection on Metal instead of calling [coverage].
+  final MetalScreenLod? gpu;
   final Uint32List groups;
   final int count;
   final Float32List Function(MeshletCamera camera) coverage;
@@ -43,6 +60,16 @@ final class MetalMeshletPages {
       throw ArgumentError('Invalid tile or cluster dimensions');
     }
     if (lod case final selection?) {
+      if (selection.gpu case final settings?) {
+        if (settings.spheres.length != selection.count * 4 ||
+            settings.spheres.any((v) => !v.isFinite) ||
+            !(settings.threshold > 0 && settings.threshold.isFinite) ||
+            !(settings.blend > 0 && settings.blend < 1) ||
+            !(settings.hysteresis >= 0 &&
+                settings.hysteresis < settings.blend)) {
+          throw ArgumentError('Invalid screen LOD configuration');
+        }
+      }
       if (selection.count < 1 ||
           selection.groups.length != bounds.length ~/ 8 ||
           selection.groups.any((i) => i > selection.count)) {

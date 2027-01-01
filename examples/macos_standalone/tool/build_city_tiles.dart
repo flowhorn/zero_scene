@@ -159,6 +159,50 @@ class Sector {
   int buildings = 0;
 }
 
+// Subsets of the support polygon stay within the original cluster bounds.
+// Both variants keep the same page offsets, including the 32-triangle padding.
+final simpleBlocks = <int, Uint8List>{};
+void _prism(Soup soup, List<Vector3> tops, int tag) {
+  soup.face(Facet(tops, [], true), tag);
+  for (var i = 0; i < tops.length; i++) {
+    final a = tops[i], b = tops[(i + 1) % tops.length];
+    soup.face(
+      Facet([a, b, Vector3(b.x, 0, b.z), Vector3(a.x, 0, a.z)], [], false),
+      tag,
+    );
+  }
+}
+
+// Remove the corners that change projected roof area least, retaining
+// substantial setbacks instead of forcing an axis-aligned box.
+List<Vector3> _reduceRoof(List<Vector3> roof) {
+  final pts = List<Vector3>.of(roof);
+  double wedge(Vector3 a, Vector3 b) => a.x * b.z - a.z * b.x;
+  double area = 0;
+  for (var i = 0; i < pts.length; i++) {
+    area += wedge(pts[i], pts[(i + 1) % pts.length]);
+  }
+  var budget = area.abs() * .10;
+  while (pts.length > 4) {
+    int best = -1;
+    double cost = double.infinity;
+    for (var i = 0; i < pts.length; i++) {
+      final a = pts[(i + pts.length - 1) % pts.length],
+          b = pts[i],
+          c = pts[(i + 1) % pts.length];
+      final loss = (wedge(a, b) + wedge(b, c) - wedge(a, c)).abs();
+      if (loss < cost) {
+        best = i;
+        cost = loss;
+      }
+    }
+    if (cost > budget) break;
+    budget -= cost;
+    pts.removeAt(best);
+  }
+  return pts;
+}
+
 final lodSpheres = <double>[];
 int imported = 0;
 void building(int id, List<Facet> faces) {
@@ -239,13 +283,13 @@ void building(int id, List<Facet> faces) {
       page.coarse.face(f, tag);
     }
   } else {
-    page.coarse.face(Facet(tops, [], true), tag);
-    for (var i = 0; i < tops.length; i++) {
-      final a = tops[i], b = tops[(i + 1) % tops.length];
-      page.coarse.face(
-        Facet([a, b, Vector3(b.x, 0, b.z), Vector3(a.x, 0, a.z)], [], false),
-        tag,
-      );
+    _prism(page.coarse, tops, tag);
+    final reduced = _reduceRoof(tops);
+    if (reduced.length < tops.length) {
+      final proxy = Soup();
+      _prism(proxy, reduced, tag);
+      proxy.flush();
+      simpleBlocks[page.coarse.group] = proxy.bytes.takeBytes();
     }
   }
   for (final soup in [page.fine, page.coarse]) {
@@ -420,9 +464,19 @@ Future<void> main(List<String> args) async {
   File('${root.path}/bounds.bin.gz').writeAsBytesSync(
     gzip.encode(Float32List.fromList(bounds).buffer.asUint8List()),
   );
-  File(
-    '${root.path}/base.bin.gz',
-  ).writeAsBytesSync(gzip.encode(base.takeBytes()));
+  final blocks = base.takeBytes();
+  File('${root.path}/base.bin.gz').writeAsBytesSync(gzip.encode(blocks));
+  for (var i = 0; i < groups.length; i++) {
+    if (bounds[i * 8 + 6] > 0) continue;
+    final proxy = simpleBlocks[groups[i]];
+    if (proxy == null) continue;
+    if (proxy.length != stride * batch * 3) {
+      throw StateError('Expected a single coarse cluster');
+    }
+    blocks.setAll(bounds[i * 8 + 7].toInt() * stride, proxy);
+  }
+  File('${root.path}/simple.bin.gz').writeAsBytesSync(gzip.encode(blocks));
+  print('${simpleBlocks.length} simplified proxies');
   File('${root.path}/roofs.bin.gz').writeAsBytesSync(gzip.encode(heights));
   print(
     '$imported buildings, ${tiles.length} tiles, ${bounds.length ~/ 8} clusters, largest page $maxPage',

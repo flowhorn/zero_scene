@@ -93,9 +93,53 @@ MeshletCamera downtownCamera(double seconds) {
   );
 }
 
+enum DowntownOptimization {
+  gpuLod('gpu-lod'),
+  narrowFade('narrow-fade'),
+  simpleGeometry('simple-geometry'),
+  materialLod('material-lod'),
+  hiZ('hi-z');
+
+  const DowntownOptimization(this.flag);
+  final String flag;
+}
+
+List<DowntownOptimization> downtownOptions(List<String> args) {
+  final defaults = args.contains('--baseline')
+      ? const <DowntownOptimization>[]
+      : args.contains('--all-optimizations')
+      ? DowntownOptimization.values
+      : downtownDefaults;
+  return [
+    for (final o in DowntownOptimization.values)
+      if ((defaults.contains(o) || args.contains('--${o.flag}')) &&
+          !args.contains('--no-${o.flag}'))
+        o,
+  ];
+}
+
+const downtownDefaults = DowntownOptimization.values;
+
+// A bounded dead band around the fade curve prevents camera jitter from
+// reversing a transition. Mirror this function in selectBuildingLod.
+double stableCoverage(
+  double previous,
+  double ratio,
+  double blend,
+  double hysteresis,
+) {
+  final value = (ratio - 1) / (2 * blend) + .5;
+  final margin = previous < 0 ? 0.0 : hysteresis / (2 * blend);
+  return previous.clamp(value - margin, value + margin).clamp(0.0, 1.0);
+}
+
 // The same screen-size and blend functions as Scene's LodSelection, with
 // meshlet page groups taking the place of per-node Geometry objects.
-MetalMeshletLod buildingLod(Uint32List groups, Float32List spheres) {
+MetalMeshletLod buildingLod(
+  Uint32List groups,
+  Float32List spheres, {
+  Iterable<DowntownOptimization> options = const [],
+}) {
   if (spheres.length % 4 != 0 || spheres.any((v) => !v.isFinite)) {
     throw const FormatException('Invalid building spheres');
   }
@@ -103,10 +147,25 @@ MetalMeshletLod buildingLod(Uint32List groups, Float32List spheres) {
     for (var i = 0; i < spheres.length; i += 4)
       Vector3(spheres[i], spheres[i + 1], spheres[i + 2]),
   ];
-  final weights = Float32List(centers.length);
+  final weights = Float32List(centers.length)..fillRange(0, centers.length, -1);
+  final narrow = options.contains(DowntownOptimization.narrowFade);
+  final threshold = options.contains(DowntownOptimization.simpleGeometry)
+      ? .115
+      : .075;
+  final blend = narrow ? .09 : .30;
+  final hysteresis = narrow ? .025 : 0.0;
+  final thresholds = [threshold, 0.0];
   return MetalMeshletLod(
     groups: groups,
     count: centers.length,
+    gpu: options.contains(DowntownOptimization.gpuLod)
+        ? MetalScreenLod(
+            spheres: spheres,
+            threshold: threshold,
+            blend: blend,
+            hysteresis: hysteresis,
+          )
+        : null,
     coverage: (camera) {
       // For a rigid view the length of the vertical projection row is cot(fov/2).
       final fov = 2 * atan(1 / camera.viewProjection.getRow(1).xyz.length);
@@ -117,10 +176,16 @@ MetalMeshletLod buildingLod(Uint32List groups, Float32List spheres) {
           cameraPosition: camera.eye,
           fovRadiansY: fov,
         );
-        final level = blendLodLevels(size, const [
-          .075,
-          0,
-        ], blendRange: .3).first;
+        if (narrow) {
+          weights[i] = stableCoverage(
+            weights[i],
+            size / threshold,
+            blend,
+            hysteresis,
+          );
+          continue;
+        }
+        final level = blendLodLevels(size, thresholds, blendRange: blend).first;
         weights[i] = level.level == 0 ? level.fade : 0;
       }
       return weights;
@@ -139,6 +204,7 @@ class Downtown {
     int width = downtownWidth,
     int height = downtownHeight,
     bool stream = false,
+    Iterable<DowntownOptimization> options = downtownDefaults,
   }) async {
     if (width * 9 != height * 16) {
       throw ArgumentError('The flight camera requires a 16:9 target');
@@ -158,7 +224,11 @@ class Downtown {
             as Map<String, dynamic>;
     final pages = MetalMeshletPages(
       bounds: Float32List.sublistView(await inflate('downtown/bounds.bin')),
-      base: await inflate('downtown/base.bin'),
+      base: await inflate(
+        options.contains(DowntownOptimization.simpleGeometry)
+            ? 'downtown/simple.bin'
+            : 'downtown/base.bin',
+      ),
       pageSizes: [for (final tile in index['tiles'] as List) tile[3] as int],
       readPage: (id) => inflate('downtown/$id.bin'),
       triangles: index['batch'] as int,
@@ -166,6 +236,7 @@ class Downtown {
       lod: buildingLod(
         Uint32List.sublistView(await inflate('downtown/groups.bin')),
         Float32List.sublistView(await inflate('downtown/spheres.bin')),
+        options: options,
       ),
     );
     final ctx = backend.context;
@@ -273,7 +344,10 @@ class Downtown {
       pageVertexSource: trafficSource,
       surfaceVertices: waterVertices,
       planarReflection: true,
-      materialSource: downtownMaterial,
+      hiZ: options.contains(DowntownOptimization.hiZ),
+      materialSource: options.contains(DowntownOptimization.materialLod)
+          ? '#define MATERIAL_LOD 1\n$downtownMaterial'
+          : downtownMaterial,
       materialTextures: textures,
     );
     final city = Downtown._(backend, textures, renderer);
@@ -304,11 +378,13 @@ Future<void> runDowntown(MetalBackend backend, List<String> args) async {
   final uhd = args.contains('--4k');
   final width = uhd ? 3840 : downtownWidth,
       height = uhd ? 2160 : downtownHeight;
+  final options = downtownOptions(args);
   final city = await Downtown.load(
     backend,
     width: width,
     height: height,
     stream: args.contains('--stream'),
+    options: options,
   );
   final renderer = city.renderer;
   String? option(String key) =>
@@ -388,6 +464,7 @@ Future<void> runDowntown(MetalBackend backend, List<String> args) async {
           warm.inMicroseconds + (flightSeconds - riverSeconds) * 1000000,
           warm.inMicroseconds + flightSeconds * 1000000,
           stream: args.contains('--stream'),
+          optimizations: options.map((o) => o.name).toList(),
         );
       }
     }

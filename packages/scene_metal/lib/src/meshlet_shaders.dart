@@ -27,6 +27,23 @@ struct Frame {
 };
 struct Draw { uint indices; atomic_uint instances; uint start; int base; uint first; };
 
+#ifdef GPU_LOD
+// One thread per sphere, not per cluster. The serial Metal queue owns
+// history, so it remains ordered even with three frames in flight.
+kernel void selectBuildingLod(constant Frame& frame [[buffer(1)]],
+    device const float4 *spheres [[buffer(7)]],device float *weights [[buffer(8)]],
+    uint i [[thread_position_in_grid]]) {
+  if(i>=LOD_COUNT)return;
+  float4 s=spheres[i];
+  float scale=length(float3(frame.vp[0].y,frame.vp[1].y,frame.vp[2].y));
+  float d=distance(s.xyz,frame.eyeTime.xyz);
+  float ratio=s.w*scale/(max(.0001f,d)*LOD_THRESHOLD);
+  float value=(ratio-1.0f)/(2.0f*LOD_BLEND)+.5f;
+  float previous=weights[i];
+  float margin=previous<0 ? 0.0f : LOD_HYSTERESIS/(2.0f*LOD_BLEND);
+  weights[i]=d<=s.w?1.0f:saturate(clamp(previous,value-margin,value+margin));
+}
+#endif
 kernel void animateScene(constant SceneTable& scene [[buffer(0)]],
     constant Frame& frame [[buffer(1)]], device Transform *out [[buffer(2)]],
 #ifdef PAGED_GEOMETRY
@@ -137,6 +154,86 @@ struct Shape {float3 p;float3 normal;float2 uv;};
 Shape shapeVertex(float3 p,Transform t,float4 attributes,uint vertexId);
 #ifdef PAGED_GEOMETRY
 struct CityVertex {packed_short3 position; ushort tag; packed_char4 normal;};
+#ifdef HIZ
+// Only fully opaque, stationary buildings in the current LOD can occlude.
+// Excluding both sides of a fade also excludes the dither holes.
+vertex float4 occluderVertex(constant Frame& frame [[buffer(1)]],
+    device const Transform *transforms [[buffer(2)]],device const uint *visible [[buffer(3)]],
+    device const CityVertex *vertices [[buffer(4)]],
+    uint v [[vertex_id]],uint instance [[instance_id]]){
+  float4 r=transforms[visible[instance]].rotationHeightMaterial;
+  CityVertex p=vertices[uint(r.w)+v];
+  if(abs(r.y)<1.0f || (p.tag&15u)>5u) return float4(0,0,-1,1);
+  return frame.vp*float4(float3(p.position)*.05,1);
+}
+
+// Four levels of conservative reversed-Z minima. Padding at the edge is
+// empty sky, which can only prevent culling. Each level packs rows tightly.
+constant uint2 screenSize=uint2(HIZ_WIDTH,HIZ_HEIGHT);
+uint2 levelSize(uint block){return (screenSize+block-1u)/block;}
+kernel void reduceDepth(depth2d<float,access::read> depth [[texture(0)]],
+    device float *pyramid [[buffer(0)]],constant uint &block [[buffer(1)]],
+    uint2 pos [[thread_position_in_grid]]){
+  uint2 size=levelSize(block);
+  if(any(pos>=size))return;
+  uint offset=0,prev=0;
+  for(uint step=4;step<block;step*=4){
+    prev=offset;
+    uint2 dims=levelSize(step);
+    offset+=dims.x*dims.y;
+  }
+  float z=1.0f;
+  uint2 src=levelSize(block/4);
+  for(uint y=0;y<4;y++)for(uint x=0;x<4;x++){
+    uint2 p=4*pos+uint2(x,y);
+    float d=0;
+    if(all(p<src))d=block==4?depth.read(p):pyramid[prev+p.y*src.x+p.x];
+    z=min(z,d);
+  }
+  pyramid[offset+pos.y*size.x+pos.x]=z;
+}
+
+bool passesDepth(float4 sphere,constant Frame& frame,device const float *pyramid){
+  float4 c=frame.vp*float4(sphere.xyz,1);
+  // Project a conservative box around the cluster. Near-plane intersections
+  // are always visible. Test the nearest depth against every covered block.
+  float4 e=(abs(frame.vp[0])+abs(frame.vp[1])+abs(frame.vp[2]))*sphere.w;
+  if(c.w<=e.w || c.z+e.z>=c.w-e.w)return true;
+  float2 low=c.xy-e.xy,high=c.xy+e.xy;
+  float2 a=min(low/(c.w+e.w),low/(c.w-e.w));
+  float2 b=max(high/(c.w+e.w),high/(c.w-e.w));
+  if(any(a>1.0f)||any(b< -1.0f))return false;
+  float2 dims=float2(screenSize);
+  float2 l=float2(a.x,-b.y)*.5+.5,h=float2(b.x,-a.y)*.5+.5;
+  uint2 first=uint2(clamp(l*dims-1.,float2(0),dims-1.));
+  uint2 last=uint2(clamp(h*dims+1.,float2(0),dims-1.));
+  uint block=4,offset=0;
+  while(block<256 && any((last-first)>block*3u)){
+    uint2 size=levelSize(block);
+    offset+=size.x*size.y;
+    block*=4;
+  }
+  uint pitch=levelSize(block).x;
+  float closest=(c.z+e.z)/(c.w-e.w)+.000001f;
+  for(uint y=first.y/block;y<=last.y/block;y++)
+    for(uint x=first.x/block;x<=last.x/block;x++)
+      if(closest>=pyramid[offset+y*pitch+x])return true;
+  return false;
+}
+
+kernel void occludeClusters(constant Frame& frame [[buffer(1)]],
+    device const Transform *transforms [[buffer(2)]],
+    device Draw *args [[buffer(3)]],device uint *visible [[buffer(4)]],
+    device const uint *inputIDs [[buffer(5)]],device const uint *inputDraw [[buffer(6)]],
+    device const float *pyramid [[buffer(7)]],uint i [[thread_position_in_grid]]){
+  if(i>=inputDraw[1])return;
+  uint id=inputIDs[i];
+  if(passesDepth(transforms[id].origin,frame,pyramid)){
+    uint dst=atomic_fetch_add_explicit(&args[0].instances,1,memory_order_relaxed);
+    visible[dst]=id;
+  }
+}
+#endif
 #ifdef ANIMATE_PAGES
 float3 pagePosition(float3 p,uint tag,float seconds);
 #endif

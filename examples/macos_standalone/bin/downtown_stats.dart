@@ -87,6 +87,7 @@ class DisplayStats {
     int returnStart,
     int end, {
     required bool stream,
+    List<String> optimizations = const [],
   }) {
     final visible = frames.where((f) => f.sceneUs >= warmup && f.sceneUs < end);
     if (visible.length < 2 ||
@@ -107,6 +108,7 @@ class DisplayStats {
       'width': width,
       'height': height,
       'stream': stream,
+      'optimizations': optimizations,
       'summary': summaryBySegment,
       'unpresented': dropped,
       'durationUs': end - warmup,

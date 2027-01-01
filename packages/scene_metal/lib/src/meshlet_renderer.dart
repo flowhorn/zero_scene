@@ -68,6 +68,7 @@ final class MetalMeshletRenderer {
     this.planarReflection = false,
     this.surfaceVertices = 0,
     this.terrain,
+    this.hiZ = false,
     MetalMeshletPages? pages,
     // Optional Metal function float3 pagePosition(float3, uint, float).
     // Cluster bounds must enclose all positions over the full animation.
@@ -87,6 +88,9 @@ final class MetalMeshletRenderer {
       throw ArgumentError(
         'Streamed geometry needs the matching indirect scene',
       );
+    }
+    if (hiZ && (pages == null || clusterCount != 1)) {
+      throw ArgumentError('Hi-Z requires one paged triangle cluster');
     }
     if (terrain case final ground?) {
       if (ground.maxPatches < 1 ||
@@ -119,9 +123,27 @@ final class MetalMeshletRenderer {
     if (_plan.bufferSizes.any((size) => size > _device.maxBufferLength)) {
       throw ArgumentError('Meshlet scratch allocation exceeds device limit');
     }
+    final selection = pages?.lod;
+    final gpu = selection?.gpu;
+    final defines = StringBuffer();
+    if (gpu != null) {
+      defines
+        ..writeln('#define GPU_LOD 1')
+        ..writeln('#define LOD_COUNT ${selection!.count}u')
+        ..writeln('#define LOD_THRESHOLD ${gpu.threshold}f')
+        ..writeln('#define LOD_BLEND ${gpu.blend}f')
+        ..writeln('#define LOD_HYSTERESIS ${gpu.hysteresis}f');
+    }
+    if (hiZ) {
+      defines
+        ..writeln('#define HIZ 1')
+        ..writeln('#define HIZ_WIDTH ${width}u')
+        ..writeln('#define HIZ_HEIGHT ${height}u');
+    }
     _library =
         _device.makeLibrary(
           source:
+              '$defines'
               '${pages == null ? "" : "#define PAGED_GEOMETRY 1\n"}'
               '${pages?.pinDetail == true ? "#define PIN_DETAIL 1\n" : ""}'
               '${pages?.lod == null ? "" : "#define SCREEN_LOD 1\n"}'
@@ -144,6 +166,24 @@ final class MetalMeshletRenderer {
     )!;
     try {
       _indices = _upload(scene.geometry.indices);
+      if (gpu != null) {
+        _selectState = _compute(_function('selectBuildingLod'));
+        _spheres = _upload(gpu.spheres);
+        _history = _upload(
+          Float32List(selection!.count)..fillRange(0, selection.count, -1),
+        );
+      }
+      if (hiZ) {
+        _occluder = _device.makeRenderPipelineState(
+          descriptor: MTLRenderPipelineDescriptor(
+            vertexFunction: _function('occluderVertex'),
+            depthAttachmentPixelFormat: .depth32Float_stencil8,
+          ),
+        )!;
+        _reduceState = _compute(_function('reduceDepth'));
+        _occlusionState = _compute(_function('occludeClusters'));
+        _levels = _upload(Uint32List.fromList(_blocks));
+      }
       if (pages != null) _pool = _PagePool(pages, this);
       if (pages?.lod case final lod?) _groups = _upload(lod.groups);
       if (materialTextures.isNotEmpty) {
@@ -187,7 +227,23 @@ final class MetalMeshletRenderer {
   final List<Texture> materialTextures;
   _Buffer? _textures;
   _PagePool? _pool;
-  _Buffer? _groups;
+  _Buffer? _groups, _spheres, _history;
+  late final MTLComputePipelineState _selectState;
+
+  /// Current-view Hi-Z for opaque, static paged buildings (surface tags 0–5).
+  /// The reflected view uses its original, independently valid list.
+  final bool hiZ;
+  static const _blocks = [4, 16, 64, 256];
+  late final MTLRenderPipelineState _occluder;
+  late final MTLComputePipelineState _reduceState, _occlusionState;
+  late final _Buffer _levels;
+  late final GraphResource _mainIDs, _mainDraw;
+  int get _pyramidBytes =>
+      4 *
+      _blocks.fold<int>(
+        0,
+        (n, b) => n + ((width + b - 1) ~/ b) * ((height + b - 1) ~/ b),
+      );
   final MetalMeshletTerrain? terrain;
   final _terrains = <PixelFormat, MTLRenderPipelineState>{};
   int get residentPages => _pool?._fixed?.length ?? _pool?._slots.length ?? 0;
@@ -305,9 +361,26 @@ final class MetalMeshletRenderer {
       writes: [reflection],
       encode: (frame) => _render(frame, mirror: true),
     );
+    if (hiZ) {
+      _mainIDs = graph.buffer('unoccluded IDs', instanceCount * 4);
+      _mainDraw = graph.buffer(
+        'unoccluded indexed draw',
+        IndexedDrawList.stride,
+      );
+      graph.pass(
+        'opaque depth and hierarchical Z',
+        reads: [...inputs, _draws, if (planarReflection) reflection],
+        writes: [_mainIDs, _mainDraw],
+        encode: _occlude,
+      );
+    }
     graph.pass(
       direct ? 'direct' : 'meshlets',
-      reads: [...inputs, if (planarReflection) reflection],
+      reads: [
+        ...inputs,
+        if (planarReflection) reflection,
+        if (hiZ) ...[_mainIDs, _mainDraw],
+      ],
       writes: [color],
       encode: _render,
     );
@@ -333,10 +406,20 @@ final class MetalMeshletRenderer {
         ..setBuffer(frame.pageTable!.native, offset: 0, index: 5)
         ..setBuffer(frame.feedback!.native, offset: 0, index: 6);
     }
+    if (_spheres case final spheres?) {
+      encoder
+        ..setBuffer(spheres.native, offset: 0, index: 7)
+        ..setBuffer(_history!.native, offset: 0, index: 8)
+        ..setComputePipelineState(_selectState)
+        ..dispatchThreadgroups(
+          MTLSizeMake((_pool!.source.lod!.count + 63) ~/ 64, 1, 1),
+          threadsPerThreadgroup: MTLSizeMake(64, 1, 1),
+        );
+    }
     if (_groups case final groups?) {
       encoder
         ..setBuffer(groups.native, offset: 0, index: 7)
-        ..setBuffer(frame.weights!.native, offset: 0, index: 8);
+        ..setBuffer((_history ?? frame.weights!).native, offset: 0, index: 8);
     }
     encoder
       ..setComputePipelineState(_animateState)
@@ -360,6 +443,74 @@ final class MetalMeshletRenderer {
       ..setComputePipelineState(_compactState)
       ..dispatchThreadgroups(
         MTLSizeMake((instanceCount + 63) ~/ 64, clusterCount, 1),
+        threadsPerThreadgroup: MTLSizeMake(64, 1, 1),
+      )
+      ..endEncoding();
+  }
+
+  void _indirect(MTLRenderCommandEncoder encoder, _Buffer draw) {
+    encoder.drawIndexedPrimitivesWithIndirectBuffer(
+      type: .triangle,
+      indexType: .uint32,
+      indexBuffer: _indices.native,
+      indexBufferOffset: 0,
+      indirectBuffer: draw.native,
+      indirectBufferOffset: 0,
+    );
+  }
+
+  void _occlude(_ClusterFrame frame) {
+    final commands = frame.commands..endPass();
+    final depth = (frame.depth as _Texture).native;
+    final pass = MTLRenderPassDescriptor();
+    pass.depthAttachment
+      ..texture = depth
+      ..loadAction = .clear
+      ..clearDepth = 0
+      ..storeAction = .store;
+    final render = commands.cmd.makeRenderCommandEncoder(descriptor: pass)!
+      ..setRenderPipelineState(_occluder)
+      ..setDepthStencilState(_depthState)
+      ..setVertexBuffer(frame.uniform.native, offset: 0, index: 1)
+      ..setVertexBuffer(frame.buffer(_transforms).native, offset: 0, index: 2)
+      ..setVertexBuffer(frame.buffer(_visible).native, offset: 0, index: 3)
+      ..setVertexBuffer(_pool!.vertices.native, offset: 0, index: 4);
+    _indirect(render, frame.buffer(_draws));
+    render.endEncoding();
+
+    final pyramid = frame.pyramid!.native;
+    final reduce = commands.cmd.makeComputeCommandEncoder()!
+      ..setComputePipelineState(_reduceState)
+      ..setTexture(depth, index: 0)
+      ..setBuffer(pyramid, offset: 0, index: 0);
+    for (final (i, block) in _blocks.indexed) {
+      final span = block * 8;
+      reduce
+        ..setBuffer(_levels.native, offset: i * 4, index: 1)
+        ..dispatchThreadgroups(
+          MTLSizeMake(
+            (width + span - 1) ~/ span,
+            (height + span - 1) ~/ span,
+            1,
+          ),
+          threadsPerThreadgroup: MTLSizeMake(8, 8, 1),
+        );
+    }
+    reduce.endEncoding();
+    _begin(frame)
+      ..setBuffer(frame.buffer(_mainDraw).native, offset: 0, index: 3)
+      ..setBuffer(frame.buffer(_mainIDs).native, offset: 0, index: 4)
+      ..setBuffer(frame.buffer(_visible).native, offset: 0, index: 5)
+      ..setBuffer(frame.buffer(_draws).native, offset: 0, index: 6)
+      ..setBuffer(pyramid, offset: 0, index: 7)
+      ..setComputePipelineState(_resetState)
+      ..dispatchThreadgroups(
+        MTLSizeMake(1, 1, 1),
+        threadsPerThreadgroup: MTLSizeMake(1, 1, 1),
+      )
+      ..setComputePipelineState(_occlusionState)
+      ..dispatchThreadgroups(
+        MTLSizeMake((instanceCount + 63) ~/ 64, 1, 1),
         threadsPerThreadgroup: MTLSizeMake(64, 1, 1),
       )
       ..endEncoding();
@@ -456,7 +607,9 @@ final class MetalMeshletRenderer {
       ..setVertexBuffer(frame.uniform.native, offset: 0, index: 1)
       ..setVertexBuffer(frame.buffer(_transforms).native, offset: 0, index: 2)
       ..setVertexBuffer(
-        direct ? _indices.native : frame.buffer(_visible).native,
+        direct
+            ? _indices.native
+            : frame.buffer(hiZ && !mirror ? _mainIDs : _visible).native,
         offset: 0,
         index: 3,
       );
@@ -473,6 +626,8 @@ final class MetalMeshletRenderer {
         indexBufferOffset: 0,
         instanceCount: instanceCount,
       );
+    } else if (hiZ && !mirror) {
+      _indirect(encoder, frame.buffer(_mainDraw));
     } else {
       frame.batch!._execute(pass, bindPipeline: false);
     }
@@ -563,7 +718,7 @@ final class MetalMeshletRenderer {
           frame.patches!.overwrite(ByteData.sublistView(patches));
         }
       }
-      if (_pool?.source.lod case final lod?) {
+      if (_pool?.source.lod case final lod? when lod.gpu == null) {
         final weights = lod.coverage(camera);
         if (weights.length != lod.count) {
           throw StateError('Invalid LOD weight count');
@@ -672,7 +827,7 @@ final class _ClusterFrame {
     if (renderer.terrain case final ground?) {
       patches = _Buffer(renderer._device, .hostVisible, ground.maxPatches * 16);
     }
-    if (renderer._pool?.source.lod case final lod?) {
+    if (renderer._pool?.source.lod case final lod? when lod.gpu == null) {
       weights = _Buffer(renderer._device, .hostVisible, lod.count * 4);
     }
     if (renderer.planarReflection) {
@@ -682,12 +837,19 @@ final class _ClusterFrame {
         renderer.height,
       );
     }
+    if (renderer.hiZ) {
+      pyramid = _Buffer(
+        renderer._device,
+        .devicePrivate,
+        renderer._pyramidBytes,
+      );
+    }
     depth = context.createTexture(
-      .deviceTransient,
+      renderer.hiZ ? .devicePrivate : .deviceTransient,
       renderer.width,
       renderer.height,
       format: .d32FloatS8UInt,
-      enableShaderReadUsage: false,
+      enableShaderReadUsage: renderer.hiZ,
     );
     uniform =
         context.createDeviceBuffer(
@@ -713,7 +875,7 @@ final class _ClusterFrame {
   }
   final MetalMeshletRenderer renderer;
   bool busy = false;
-  _Buffer? pageTable, feedback, patches, weights;
+  _Buffer? pageTable, feedback, patches, weights, pyramid;
   int patchCount = 0;
   int serial = 0;
   final pinned = <int>[];
@@ -729,8 +891,12 @@ final class _ClusterFrame {
   _Buffer buffer(GraphResource handle) => scratch[renderer._plan.slot(handle)];
 
   List<Uint32List> inspect() {
-    final words = Uint32List.sublistView(buffer(renderer._draws)._map());
-    final ids = Uint32List.sublistView(buffer(renderer._visible)._map());
+    final words = Uint32List.sublistView(
+      buffer(renderer.hiZ ? renderer._mainDraw : renderer._draws)._map(),
+    );
+    final ids = Uint32List.sublistView(
+      buffer(renderer.hiZ ? renderer._mainIDs : renderer._visible)._map(),
+    );
     return [
       for (var i = 0; i < renderer.clusterCount; i++)
         ids.sublist(
@@ -745,6 +911,7 @@ final class _ClusterFrame {
     batch?.dispose();
     if (patches != null) host.releaseBuffer(patches!);
     if (weights != null) host.releaseBuffer(weights!);
+    if (pyramid != null) host.releaseBuffer(pyramid!);
     if (pageTable != null) host.releaseBuffer(pageTable!);
     if (feedback != null) host.releaseBuffer(feedback!);
     host.releaseTexture(depth);
