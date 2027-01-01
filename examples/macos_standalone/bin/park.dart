@@ -17,6 +17,8 @@ import 'park_grass.dart';
 import 'park_puppy.dart';
 import 'park_puppy_rig.dart';
 import 'park_skin.dart';
+import 'park_sound.dart';
+import 'scene_sound.dart';
 
 // An illustrative riverside lawn opposite Lower Manhattan, above the waves.
 // Use a local frame for the grass so its millimetre-wide tips stay stable.
@@ -171,6 +173,7 @@ Future<void> runPark(MetalBackend backend, List<String> args) async {
       ? FlightOverlay(backend, width, height)
       : null;
   MetalStrandLayer? layer;
+  SceneSound? sound;
   try {
     final dash = withDash ? await ParkDash.load(backend) : null;
     final dog = puppy ? await ParkPuppy.load(backend) : null;
@@ -182,8 +185,10 @@ Future<void> runPark(MetalBackend backend, List<String> args) async {
       dash: dash,
     );
     await city.warmUp(backdrop, parkCamera(start, puppy: puppy).city);
+    sound = await SceneSound.open(args, parkSound(puppy: puppy, dash: dash));
     Future<void> draw(gpu.Texture color, Duration elapsed) async {
       final seconds = start + elapsed.inMicroseconds / 1e6;
+      sound?.advance(seconds);
       final camera = parkCamera(seconds, puppy: puppy);
       dash?.advance(seconds);
       final constants =
@@ -245,6 +250,7 @@ Future<void> runPark(MetalBackend backend, List<String> args) async {
       );
     }
   } finally {
+    await sound?.close();
     hud?.dispose();
     layer?.dispose();
     backend.host.releaseTexture(backdrop);

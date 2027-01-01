@@ -19,6 +19,9 @@ and counts resident city tiles. GPU time sums the skyline and foreground
 command buffers. A headless still has no display cadence, so the overlay
 shows dashes. Omit `--stats` for a clean view.
 
+The wind, birds and footsteps are [generated](SOUND.md). Add `--no-sound` to
+turn them off.
+
 ## Puppy
 
 The puppy follows a 40-second route with three pauses. Try `--time=14.2`

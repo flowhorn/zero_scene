@@ -24,6 +24,10 @@ dependencies:
     path: ../../packages/scene_formats_groom
   scene_metal:
     path: ../../packages/scene_metal
+  scene_audio:
+    path: ../../packages/scene_audio
+  scene_audio_soloud:
+    path: ../../packages/scene_audio_soloud
   image: ^4.5.0
 dev_dependencies:
   scene_formats:

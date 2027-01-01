@@ -11,9 +11,11 @@ import 'package:zero_scene_gpu/gpu_backend.dart' as gpu;
 
 import 'downtown_foliage.dart';
 import 'downtown_material.dart';
+import 'downtown_sound.dart';
 import 'downtown_stats.dart';
 import 'downtown_terrain.dart';
 import 'meshlet_city.dart' show decodeSky;
+import 'scene_sound.dart';
 import 'traffic.dart';
 
 export 'traffic.dart' show flightSeconds, riverSeconds;
@@ -440,7 +442,9 @@ Future<void> runDowntown(MetalBackend backend, List<String> args) async {
       : null;
   const warm = Duration(seconds: 2);
   final measured = profile != null;
+  SceneSound? sound;
   try {
+    sound = await SceneSound.open(args, downtownSoundscape);
     if (args.contains('--headless')) {
       final color = backend.context.createTexture(
         .devicePrivate,
@@ -482,6 +486,7 @@ Future<void> runDowntown(MetalBackend backend, List<String> args) async {
                   flightSeconds - .00001,
                 )
               : start + elapsed.inMicroseconds / 1e6;
+          sound?.advance(time);
           final camera = downtownCamera(time);
           if (hud == null && !measured) return renderer.draw(color, camera);
           hud?.update(stats.snapshots);
@@ -516,6 +521,7 @@ Future<void> runDowntown(MetalBackend backend, List<String> args) async {
       '${renderer.residentPages} tiles resident, ${renderer.pageUploads} uploads, ${renderer.pageEvictions} evictions',
     );
   } finally {
+    await sound?.close();
     hud?.dispose();
     city.dispose();
   }

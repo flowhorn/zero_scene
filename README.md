@@ -6,7 +6,7 @@ Run [Scene](https://github.com/bdero/flutter_scene) on Apple Silicon with Dart a
 
 ## Run the city
 
-Use an Apple Silicon Mac with macOS 14 or newer, a recent Xcode selected with `xcode-select`, Git and the standalone Dart SDK. The example uses precompiled shader bundles. You can run it without installing Flutter or `impellerc`.
+Use an Apple Silicon Mac with macOS 14 or newer, a recent Xcode selected with `xcode-select`, Git, CMake and the standalone Dart SDK. The example uses precompiled shader bundles. You can run it without installing Flutter or `impellerc`.
 
 ```sh
 git clone https://github.com/flowhorn/zero_scene.git
@@ -60,6 +60,7 @@ This experiment started in [flutter_scene#790](https://github.com/bdero/flutter_
 - [scene_groom](packages/scene_groom) defines strands, guides and surface attachments in pure Dart. The [park puppy](examples/macos_standalone/PARK.md) uses it for fur.
 - [scene_vegetation](packages/scene_vegetation) builds on those strands for the park meadow and Manhattan grass patches. It also defines the park elm, tree crowns, wind and levels of detail.
 - [scene_character](packages/scene_character) mixes gait clips by speed and plants the feet of rigged Scene characters on uneven ground. The park uses it for Dash and for the puppy's legs.
+- [scene_audio](packages/scene_audio) generates sounds in Dart and places them around the camera. [scene_audio_soloud](packages/scene_audio_soloud) plays them through SoLoud without Flutter. See [the sound guide](examples/macos_standalone/SOUND.md).
 - [scene_formats_groom](packages/scene_formats_groom) reads and writes procedural surface groom recipes. It is an optional dependency for apps that load coat assets.
 - [scene_metal](packages/scene_metal/README.md) includes the [Metal bindings](packages/scene_metal/lib/src/metal), backend, native command encoder, macOS host and packaged shaders.
 - [Bootstrap](tool/bootstrap.dart) extracts the pinned `scene3d` into an ignored directory under `packages/` and applies [the renderer patch](patches/scene3d.patch). Both benchmark hosts use this copy. The patch carries GPU instance culling, indirect draws, LOD and Hi-Z from the experiment. The depth sampling path is enabled only on this Metal backend.
