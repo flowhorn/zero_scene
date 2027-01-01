@@ -251,12 +251,16 @@ void _park(List<int> row) {
 
 bool _near(Vector3 p) => p.x > -15 && p.x < 595 && p.z > -610 && p.z < 60;
 
+// Preserve the exact census and terrain scatter for the animated close LOD.
+final _treeRoots = <double>[];
+
 void _plant(Vector3 p, double r) {
   final s = _detail(p);
   if (s == null) return;
   _trees++;
   final c = p + Vector3(0, r * 1.52 + 1, 0);
   final tag = 8 | (_rng.nextInt(128) << 8);
+  _treeRoots.addAll([p.x, p.z, r, (tag >> 8).toDouble()]);
   _box(s, p, Vector3(1, 0, 0), .37, .37, c.y, 9, taper: .43);
   _crown(s, c, _near(p) ? r * .72 : r, tag);
   if (_near(p)) {
@@ -394,6 +398,9 @@ void buildDetail() {
     }
   }
   _promenade();
+  File('${root.path}/trees.bin.gz').writeAsBytesSync(
+    gzip.encode(Float32List.fromList(_treeRoots).buffer.asUint8List()),
+  );
   File('${root.path}/ground.bin.gz').writeAsBytesSync(gzip.encode(_ground));
   File(
     '${root.path}/segments.bin.gz',

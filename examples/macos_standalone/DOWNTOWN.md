@@ -30,7 +30,20 @@ dart run bin/main.dart --downtown --stats --all-optimizations --no-hi-z
 
 Rebuild `simple.bin.gz` with the [existing CityGML conversion](assets/SOURCES.md). The benchmark also exercises two combinations. `withoutHiZ` runs the first four changes together. `balanced` uses GPU selection, narrower fades and material LOD.
 
-## Apple M1 Pro results
+## Waterfront vegetation
+
+Run `build/flight-bench/bundle/bin/benchmark_downtown build/park-bench --vegetation --images` to compare the original ground and baked trees (`bare`) against wind-driven grass and canopy detail (`planted`). Both modes use all five optimizations and the same new route. `parkGpuMs` averages the four seconds from 7 s up to 11 s. Both cameras select patches independently, with coarser geometry in the reflection. The untimed cluster count covers meshlets only.
+
+At 1920 × 1080 on an Apple M1 Pro, three interleaved sweeps produced 1,200 timed frames per mode, including 120 in the park. The Mac was running on battery with concurrent builds. These are offscreen Metal times, so compare the paired modes within this run.
+
+| Mode | Mean GPU ms | p95 GPU ms | Park mean GPU ms | Rest of flight mean GPU ms |
+| --- | ---: | ---: | ---: | ---: |
+| Baked trees and ground | 9.822 | 13.702 | 8.528 | 9.966 |
+| Animated vegetation and refined paths | 10.296 | 14.252 | 11.625 | 10.148 |
+
+The extra GPU cost averaged 0.458, 0.471 and 0.493 ms in the successive sweeps. The 7–11 s segment accounts for most of the increase. Both modes drew the same mean number of main-view meshlet clusters (6,075). Use `--no-vegetation` in the interactive demo to check the baked version.
+
+## Apple M1 Pro results before the park detour
 
 This run used the standalone AOT renderer at 1920 × 1080 on AC power. Each row covers 1,200 timed frames. The baseline uses the same terrain and vegetation, Scene CPU selection and the original wide fade. Each individual change was enabled on its own. Savings compare mean GPU time with the baseline. The median encode and serial columns reduce the influence of background load on the Mac.
 

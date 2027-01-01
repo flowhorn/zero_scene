@@ -68,6 +68,7 @@ final class MetalMeshletRenderer {
     this.planarReflection = false,
     this.surfaceVertices = 0,
     this.terrain,
+    this.foliage,
     this.hiZ = false,
     MetalMeshletPages? pages,
     // Optional Metal function float3 pagePosition(float3, uint, float).
@@ -91,6 +92,15 @@ final class MetalMeshletRenderer {
     }
     if (hiZ && (pages == null || clusterCount != 1)) {
       throw ArgumentError('Hi-Z requires one paged triangle cluster');
+    }
+    if (foliage case final field?) {
+      if (terrain == null ||
+          materialSource == null ||
+          field.count > _maxGroups * 64 ||
+          field.count * field.bands.length * 4 > _device.maxBufferLength ||
+          field.patches.lengthInBytes > _device.maxBufferLength) {
+        throw ArgumentError('Invalid terrain foliage pipeline');
+      }
     }
     if (terrain case final ground?) {
       if (ground.maxPatches < 1 ||
@@ -149,7 +159,7 @@ final class MetalMeshletRenderer {
               '${pages?.lod == null ? "" : "#define SCREEN_LOD 1\n"}'
               '${terrain == null ? "" : "#define TERRAIN 1\n"}'
               '${pageVertexSource == null ? "" : "#define ANIMATE_PAGES 1\n"}'
-              '$_meshletSource\n${pageVertexSource ?? ""}\n${materialSource ?? _defaultMeshletMaterial}',
+              '$_meshletSource\n${foliage?._source ?? ""}\n${pageVertexSource ?? ""}\n${materialSource ?? _defaultMeshletMaterial}',
         ) ??
         (throw StateError('Cannot compile meshlet shaders'));
     final transform = _function('animateScene');
@@ -166,6 +176,10 @@ final class MetalMeshletRenderer {
     )!;
     try {
       _indices = _upload(scene.geometry.indices);
+      if (foliage case final field?) {
+        _plants = _upload(field.patches);
+        _foliageState = _compute(_function('selectFoliage'));
+      }
       if (gpu != null) {
         _selectState = _compute(_function('selectBuildingLod'));
         _spheres = _upload(gpu.spheres);
@@ -245,6 +259,10 @@ final class MetalMeshletRenderer {
         (n, b) => n + ((width + b - 1) ~/ b) * ((height + b - 1) ~/ b),
       );
   final MetalMeshletTerrain? terrain;
+  final MetalMeshletFoliage? foliage;
+  late final _Buffer _plants;
+  late final MTLComputePipelineState _foliageState;
+  final _foliagePipelines = <PixelFormat, MTLRenderPipelineState>{};
   final _terrains = <PixelFormat, MTLRenderPipelineState>{};
   int get residentPages => _pool?._fixed?.length ?? _pool?._slots.length ?? 0;
   int get pageUploads => _pool?.uploads ?? 0;
@@ -517,6 +535,7 @@ final class MetalMeshletRenderer {
   }
 
   void _render(_ClusterFrame frame, {bool mirror = false}) {
+    frame.foliage?.select(frame, mirror);
     final color = mirror ? frame.reflection! : frame.color;
     final sky = _pipeline(color.format, true, mirror),
         mesh = _pipeline(color.format, false, mirror);
@@ -631,6 +650,7 @@ final class MetalMeshletRenderer {
     } else {
       frame.batch!._execute(pass, bindPipeline: false);
     }
+    frame.foliage?.render(frame, encoder, color.format, mirror);
     if (frame.overlay case final overlay? when !mirror) {
       final pipeline = _overlays.putIfAbsent(color.format, () {
         final desc = MTLRenderPipelineDescriptor(
@@ -758,6 +778,7 @@ final class MetalMeshletRenderer {
     _overlays.clear();
     _surfaces.clear();
     _terrains.clear();
+    _foliagePipelines.clear();
   }
 }
 
@@ -824,6 +845,9 @@ final class _ClusterFrame {
       pageTable = _Buffer(renderer._device, .hostVisible, pool.count * 4);
       feedback = _Buffer(renderer._device, .hostVisible, pool.count * 4);
     }
+    if (renderer.foliage case final field?) {
+      foliage = _FoliageFrame(renderer, field);
+    }
     if (renderer.terrain case final ground?) {
       patches = _Buffer(renderer._device, .hostVisible, ground.maxPatches * 16);
     }
@@ -876,6 +900,7 @@ final class _ClusterFrame {
   final MetalMeshletRenderer renderer;
   bool busy = false;
   _Buffer? pageTable, feedback, patches, weights, pyramid;
+  _FoliageFrame? foliage;
   int patchCount = 0;
   int serial = 0;
   final pinned = <int>[];
@@ -909,6 +934,12 @@ final class _ClusterFrame {
   void dispose() {
     final host = renderer.backend.host;
     batch?.dispose();
+    if (foliage case final plants?) {
+      host.releaseBuffer(plants.ids);
+      for (final (draw, _) in plants.draws) {
+        host.releaseBuffer(draw);
+      }
+    }
     if (patches != null) host.releaseBuffer(patches!);
     if (weights != null) host.releaseBuffer(weights!);
     if (pyramid != null) host.releaseBuffer(pyramid!);

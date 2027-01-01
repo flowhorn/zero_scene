@@ -10,6 +10,7 @@ import 'package:test/test.dart';
 import 'package:vector_math/vector_math.dart';
 
 import '../bin/downtown.dart';
+import '../bin/downtown_foliage.dart';
 import '../bin/downtown_stats.dart';
 import '../bin/downtown_terrain.dart';
 import '../bin/traffic.dart';
@@ -69,6 +70,24 @@ void main() {
       if ((before[i + 1] - after[i + 1]).abs() > 8) changed++;
     }
     expect(changed, greaterThan(width * 45 ~/ 4));
+    // Freeze the low park view. Time alone must move foreground blades.
+    final park = downtownCamera(9);
+    await scene.renderer.draw(target, park);
+    final still = await backend.readTextureAsync(target);
+    await scene.renderer.draw(
+      target,
+      MeshletCamera(
+        viewProjection: park.viewProjection,
+        eye: park.eye,
+        seconds: park.seconds + .67,
+      ),
+    );
+    final wind = await backend.readTextureAsync(target);
+    int blades = 0;
+    for (int i = 4 * width * 135; i < still.length; i += 4) {
+      if ((still[i + 1] - wind[i + 1]).abs() > 6) blades++;
+    }
+    expect(blades, greaterThan(width));
     await scene.renderer.draw(target, downtownCamera(21));
     expect(scene.renderer.pageUploads, size);
     expect(scene.renderer.pageEvictions, 0);
@@ -306,6 +325,62 @@ void main() {
       );
     },
   );
+  test('park roots respect paths, terrain height and the tree census', () {
+    final streets = asset('ground'), roofs = asset('roofs');
+    final land = DowntownTerrain(streets, roofs);
+    final trees = Float32List.sublistView(asset('trees'));
+    final field = downtownFoliage(land.atlas(), streets, roofs, trees);
+    expect(field.bands.length, 4);
+    expect(field.bands[0].strips, greaterThan(field.bands[1].strips));
+    expect(field.bands[2].strips, greaterThan(field.bands[3].strips));
+    int lawns = 0, clipped = 0, count = 0;
+    final p = field.patches;
+    for (int i = 0; i < p.length; i += 8) {
+      final x = p[i], z = p[i + 2];
+      if (p[i + 4] > 0) {
+        if (trees[4 * count] != x ||
+            trees[4 * count + 1] != z ||
+            trees[4 * count + 2] != p[i + 4]) {
+          fail('Tree anchor does not match the mesh at $x, $z');
+        }
+        count++;
+        continue;
+      }
+      lawns++;
+      final mask = p[i + 5].toInt();
+      if (mask != 65535) clipped++;
+      for (int j = 0; j < 16; j++) {
+        if ((mask & (1 << j)) == 0) continue;
+        final u = (x.toInt() + 1023) * 2 + j % 4,
+            v = (z.toInt() + 1023) * 2 + j ~/ 4;
+        final k = (v * 4096 + u) * 4;
+        final rgb = (streets[k] << 16) | (streets[k + 1] << 8) | streets[k + 2];
+        if ((rgb != 0x475432 && rgb != 0x526239) ||
+            roofs[(v ~/ 2) * 2048 + u ~/ 2] != 0 ||
+            v * .5 - 1024 + .5 > bank(u * .5 - 1024)) {
+          fail('Invalid blade root at $u, $v');
+        }
+      }
+    }
+    expect(count, trees.length ~/ 4);
+    expect(lawns, greaterThan(1000));
+    expect(clipped, greaterThan(100));
+    var lowest = double.infinity;
+    for (int i = 7 * 60; i <= 11 * 60; i++) {
+      final eye = downtownCamera(i / 60).eye;
+      final floor = land.component.heightAt(eye.x, eye.z);
+      if (floor == null) continue;
+      final clearance = eye.y - floor;
+      if (clearance < lowest) lowest = clearance;
+      for (int j = 0; j < trees.length; j += 4) {
+        final dx = eye.x - trees[j], dz = eye.z - trees[j + 1];
+        if (dx * dx + dz * dz < 4) fail('Camera brushes a trunk at $eye');
+      }
+    }
+    expect(lowest, inInclusiveRange(.85, 1.3));
+    expect(downtownCamera(8, park: false).eye, Vector3(208, 45, 324));
+  });
+
   test('the complete flight clears the roof field', () {
     final heights = gzip.decode(
       File('assets/downtown/roofs.bin.gz').readAsBytesSync(),

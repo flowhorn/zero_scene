@@ -28,6 +28,10 @@ float2 ferryCenter(float seconds){
   return float2($ferryStart+${trafficMotion.last.$1}*trafficProgress($ferryRoute,seconds),$ferryLane);
 }
 float3 pagePosition(float3 p,uint tag,float seconds) {
+#ifdef PARK_WIND
+  // Only the canopy flexes. Stay inside the baked 6 cm bounds margin.
+  if((tag&15u)==8u)p.xz+=.045*windAt(p.xz,seconds);
+#endif
   uint path=(tag & 255u)>>4;
   if(path==0)return p;
   if(path==$ferryRoute){

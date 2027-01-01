@@ -53,10 +53,29 @@ float3 aerial(float3 color,float d,float3 ray){
 }
 // Resolve stripes in the street's local coordinate frame so that even a
 // close pass or a reflection isn't limited to the ground atlas resolution.
+#ifdef PARK_WIND
+float coast(float x);
+// Evaluate the same paths as tool/harbor.dart between atlas texels. Metal's
+// fmod differs from Dart's modulo for negative coordinates, so use fract.
+bool onWalk(float2 p){
+  float d=coast(p.x)-p.y;
+  return d<9 || fract((d+4*sin(p.x*.046))/39.)<4./39.
+    || fract((p.x+.42*d)/69.)<4./69. || fract((p.x-.62*d)/105.)<3./105.;
+}
+#endif
 float3 streetColor(float2 p,float width,constant Textures& t){
   if(max(abs(p.x),abs(p.y))>=1024)return float3(.17,.18,.19);
   float4 tile=t.streets.read(uint2((p+1024)*2));
   float ao=t.streets.sample(bilinear,.5+p/2048,level(0)).a;
+#ifdef PARK_WIND
+  if(tile.r>0 && width<.075){
+    uint3 rgb=uint3(round(tile.rgb*255));
+    if(all(rgb==uint3(71,84,50))||all(rgb==uint3(118,116,117))){
+      float3 path=onWalk(p)?float3(118,116,117):float3(71,84,50);
+      tile.rgb=mix(path/255.,tile.rgb,smoothstep(.04,.075,width));
+    }
+  }
+#endif
   if(tile.r>0)return pow(tile.rgb,float3(2.2))*ao;
   uint slot=uint(round(tile.g*255))*256+uint(round(tile.b*255));
   uint2 address=uint2((slot%64)*2,slot/64);
@@ -528,6 +547,10 @@ fragment float4 meshFragment(Surface in [[stage_in]],constant Frame& frame [[buf
       float fleck=noise(branch*15.1+p.y);
       float coverage=.54*leaves+.46*fleck;
       bool spray=id>=128;
+#ifdef PARK_WIND
+      // Thin the baked solid crown under the close, wind-driven boughs.
+      if(!spray && coverage<.68*(1.-smoothstep(42.,74.,d)))discard_fragment();
+#endif
       if(spray){
         float2 local=in.uv*2-1;
         float density=coverage+.26*noise(local*5+id)-.47*dot(local,local);
@@ -540,7 +563,13 @@ fragment float4 meshFragment(Surface in [[stage_in]],constant Frame& frame [[buf
       direct*=.42;
       direct+=float3(.49,.67,.11)*saturate(-dot(sun,v))*visibility;
     }
-    if(family==9u)color=float3(.104,.062,.032);
+    if(family==9u){
+      color=float3(.104,.062,.032);
+#ifdef PARK_WIND
+      float2 grain=float2(p.x+p.z+.012*sin(3*p.y),p.y*.056);
+      color*=.51+.61*noise(grain*38)+.47*noise(grain*129);
+#endif
+    }
     if(family==10u)color=float3(.036,.039,.037);
     if(family==10u&&id==250)return float4(film(aerial(float3(.003,.004,.006),d,-v)),1);
     if(family==11u)color=float3(.94,.43,.018);

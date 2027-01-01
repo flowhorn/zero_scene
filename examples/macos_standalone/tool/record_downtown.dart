@@ -44,11 +44,13 @@ Future<void> main(List<String> args) async {
   await gpu.initializeGpuBackend();
   final samples = <List<num>>[];
   final frames = <List<num?>>[];
-  bool stream = false;
+  bool stream = false, park = true, vegetation = true;
   var options = downtownDefaults;
   if (profile != null) {
     final data = jsonDecode(await File(profile).readAsString());
     stream = data['stream'] == true;
+    park = data.containsKey('vegetation');
+    vegetation = data['vegetation'] == true;
     // Older profiles predate these switches and used the CPU baseline.
     options = [
       for (final name in (data['optimizations'] as List? ?? const []))
@@ -87,6 +89,7 @@ Future<void> main(List<String> args) async {
     width: width,
     height: height,
     stream: stream,
+    vegetation: vegetation,
     options: options,
   );
   final renderer = city.renderer;
@@ -164,7 +167,7 @@ Future<void> main(List<String> args) async {
           last = cursor;
         }
         final sceneTime = frames.isEmpty ? time : frames[cursor][0]! / 1e6;
-        final camera = downtownCamera(sceneTime);
+        final camera = downtownCamera(sceneTime, park: park);
         if (step > .25) await city.warmUp(color, camera);
         if (hud != null) {
           hud.update(

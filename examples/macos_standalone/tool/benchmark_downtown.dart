@@ -60,7 +60,8 @@ Future<void> main(List<String> args) async {
     optimizations: MetalOptimization.values,
   );
   await gpu.initializeGpuBackend();
-  final names = modes.keys.toList();
+  final comparePlants = args.contains('--vegetation');
+  final names = comparePlants ? ['bare', 'planted'] : modes.keys.toList();
   final cities = <String, Downtown>{};
   final target = backend.context.createTexture(
     .devicePrivate,
@@ -73,7 +74,11 @@ Future<void> main(List<String> args) async {
   final checks = <String, Object>{};
   try {
     for (final name in names) {
-      final c = await Downtown.load(backend, options: modes[name]!);
+      final c = await Downtown.load(
+        backend,
+        options: comparePlants ? downtownDefaults : modes[name]!,
+        vegetation: name != 'bare',
+      );
       cities[name] = c;
       await c.warmUp(target, downtownCamera(0));
       for (int j = 0; j < 12; j++) {
@@ -82,7 +87,7 @@ Future<void> main(List<String> args) async {
       print('Ready: $name');
     }
     // Readback is outside timed sections. Exercise both foreground and skyline.
-    for (final second in [1, 7, 10, 15, 21, 22, 27, 33, 38]) {
+    for (final second in [1, 7, 8, 9, 10, 15, 21, 22, 27, 33, 38]) {
       final images = <String, Uint8List>{};
       for (final name in names) {
         final renderer = cities[name]!.renderer;
@@ -91,6 +96,8 @@ Future<void> main(List<String> args) async {
         images[name] = pixels;
         if (args.contains('--images') &&
             const {
+              'bare',
+              'planted',
               'baseline',
               'all',
               'balanced',
@@ -110,8 +117,9 @@ Future<void> main(List<String> args) async {
       }
       checks['$second'] = {
         for (final name in names.skip(1))
-          name: differences(images['baseline']!, images[name]!),
-        'allVsWithoutHiZ': differences(images['withoutHiZ']!, images['all']!),
+          name: differences(images[names.first]!, images[name]!),
+        if (!comparePlants)
+          'allVsWithoutHiZ': differences(images['withoutHiZ']!, images['all']!),
       };
     }
     File('${out.path}/pixels.json').writeAsStringSync(jsonEncode(checks));
@@ -155,6 +163,17 @@ Future<void> main(List<String> args) async {
       final sorted = rows.map((r) => r[2]).toList()..sort();
       final stats = {
         'meanGpuMs': mean(sorted) / 1000,
+        if (comparePlants)
+          'parkGpuMs':
+              mean(
+                rows
+                    .where((r) {
+                      final second = r[1] * flightSeconds / poses;
+                      return second >= 7 && second < 11;
+                    })
+                    .map((r) => r[2]),
+              ) /
+              1000,
         'p95GpuMs': sorted[(sorted.length * .95).ceil() - 1] / 1000,
         'encodeMs': mean(rows.map((r) => r[3])) / 1000,
         'serialMs': mean(rows.map((r) => r[4])) / 1000,

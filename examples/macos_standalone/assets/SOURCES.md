@@ -20,6 +20,8 @@ To regenerate `downtown/`, download [DA12, version 20v5](https://github.com/geor
 
 `streets.json.gz` contains a local subset of [NYC Street Centerline (CSCL)](https://data.cityofnewyork.us/d/inkn-q76z) from the City of New York Office of Technology and Innovation and [2015 Street Tree Census](https://data.cityofnewyork.us/d/uvpi-gqnh) from NYC Parks and its volunteers. The 882 centerline records supply paths and road attributes. The 2,029 tree records supply positions and trunk diameters. The builder skips occupied locations, supplements plaza greenery and approximates tree shape. It generates crossings, parking, vehicles, lighting, the memorial plaza and landscaping for this illustration. The motion paths are scripted.
 
+The CityGML conversion also writes `downtown/trees.bin.gz`. Each little-endian float32 record stores local X, local Z, crown radius and the canopy color seed from the same tree placement used by the mesh tiles. It combines street census locations with the illustrative waterfront planting.
+
 To refresh the snapshot, run `dart tool/build_streets.dart`. For offline conversion, pass a directory containing the corresponding API responses as `streets.json` and `trees.json`. Road and tree positions are in local decimetres. To regenerate tiles with the bundled snapshot, run only the CityGML conversion above. Rebuild the tiles after changing the motion vectors or the direction of sunlight in the ground bake. Changes in the public data can affect the result.
 
 ## Downtown photography

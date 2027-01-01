@@ -9,6 +9,7 @@ import 'package:scene_metal/scene_metal.dart';
 import 'package:vector_math/vector_math.dart';
 import 'package:zero_scene_gpu/gpu_backend.dart' as gpu;
 
+import 'downtown_foliage.dart';
 import 'downtown_material.dart';
 import 'downtown_stats.dart';
 import 'downtown_terrain.dart';
@@ -27,8 +28,14 @@ final _route = <(Vector3, double, double)>[
   (Vector3(580, 2.7, 800), -34, 1),
   (Vector3(507, 4.7, 730), -29, -1),
   (Vector3(389, 8, 602), -30, -1),
-  (Vector3(258, 22, 455), -27, 1),
-  (Vector3(208, 45, 324), -22, 2),
+  (Vector3(289, 11, 461), -21, -3),
+  // Cross the railing, skim the lawn between the trees, then climb out
+  // over the north side of the inlet before rejoining the tower run.
+  (Vector3(258, 5.3, 380), -14, -5),
+  (Vector3(251, 2.65, 358), 2, -7),
+  (Vector3(254, 4.1, 338), -12, 1),
+  (Vector3(240, 22, 319), -31, 16),
+  (Vector3(207, 48, 278), -23, 12),
   (Vector3(184, 86, 201), -19, 3),
   (Vector3(119, 86, 82), -8, 6),
   (Vector3(77, 54, -38), 0, 0),
@@ -50,18 +57,31 @@ final _route = <(Vector3, double, double)>[
   (Vector3(645, 6.8, 805), -36, -3),
 ];
 
-MeshletCamera downtownCamera(double seconds) {
-  final clock = seconds % flightSeconds * _route.length / flightSeconds;
+// Preserve the poses embedded in profiles recorded before the park pass.
+final _originalRoute = [
+  ..._route.take(4),
+  (Vector3(258, 22, 455), -27.0, 1.0),
+  (Vector3(208, 45, 324), -22.0, 2.0),
+  ..._route.skip(10),
+];
+
+MeshletCamera downtownCamera(double seconds, {bool park = true}) {
+  final route = park ? _route : _originalRoute;
+  final clock = seconds % flightSeconds * route.length / flightSeconds;
   // Ease down to skimming speed at the loop seam, then surge across the
   // wake. The correction and its first two derivatives vanish at both ends.
-  final phase = clock > _route.length / 2 ? clock - _route.length : clock;
-  final ramp = (1 - phase * phase / 16).clamp(0.0, 1.0);
+  final phase = clock > route.length / 2 ? clock - route.length : clock;
+  // A shorter return ramp keeps the dive under the flight speed limit.
+  final ramp = (1 - phase * phase / (park && phase < 0 ? 8 : 16)).clamp(
+    0.0,
+    1.0,
+  );
   final t = clock - .82 * phase * ramp * ramp * ramp;
   final i = t.floor(), u = t - i;
-  final a = _route[(i - 1) % _route.length];
-  final b = _route[i % _route.length];
-  final c = _route[(i + 1) % _route.length];
-  final d = _route[(i + 2) % _route.length];
+  final a = route[(i - 1) % route.length];
+  final b = route[i % route.length];
+  final c = route[(i + 1) % route.length];
+  final d = route[(i + 2) % route.length];
   final wa = -.5 * u * (1 - u) * (1 - u);
   final wb = 1 - u * u * (2.5 - 1.5 * u);
   final wc = u * (.5 + u * (2 - 1.5 * u));
@@ -204,6 +224,7 @@ class Downtown {
     int width = downtownWidth,
     int height = downtownHeight,
     bool stream = false,
+    bool vegetation = true,
     Iterable<DowntownOptimization> options = downtownDefaults,
   }) async {
     if (width * 9 != height * 16) {
@@ -256,13 +277,22 @@ class Downtown {
     final roofBytes = await inflate('downtown/roofs.bin');
     final groundBytes = await inflate('downtown/ground.bin');
     final terrain = DowntownTerrain(groundBytes, roofBytes);
+    final elevations = terrain.atlas();
+    final foliage = vegetation
+        ? downtownFoliage(
+            elevations,
+            groundBytes,
+            roofBytes,
+            Float32List.sublistView(await inflate('downtown/trees.bin')),
+          )
+        : null;
     final atlas = ctx.createTexture(
       .devicePrivate,
       terrainWidth,
       terrainHeight,
       format: .r32g32b32a32Float,
       enableRenderTargetUsage: false,
-    )..overwrite(ByteData.sublistView(terrain.atlas()));
+    )..overwrite(ByteData.sublistView(elevations));
     final roofs = ctx.createTexture(
       .devicePrivate,
       2048,
@@ -335,19 +365,25 @@ class Downtown {
       width: width,
       height: height,
       pages: pages,
+      foliage: foliage,
       terrain: MetalMeshletTerrain(
         heights: atlas,
         maxPatches: terrain.capacity,
         verticesPerPatch: patchQuads * patchQuads * 6,
         select: terrain.select,
       ),
-      pageVertexSource: trafficSource,
+      pageVertexSource: vegetation
+          ? '$parkWind\n$trafficSource'
+          : trafficSource,
       surfaceVertices: waterVertices,
       planarReflection: true,
       hiZ: options.contains(DowntownOptimization.hiZ),
-      materialSource: options.contains(DowntownOptimization.materialLod)
-          ? '#define MATERIAL_LOD 1\n$downtownMaterial'
-          : downtownMaterial,
+      materialSource: [
+        if (options.contains(DowntownOptimization.materialLod))
+          '#define MATERIAL_LOD 1',
+        downtownMaterial,
+        if (vegetation) foliageShader,
+      ].join('\n'),
       materialTextures: textures,
     );
     final city = Downtown._(backend, textures, renderer);
@@ -384,6 +420,7 @@ Future<void> runDowntown(MetalBackend backend, List<String> args) async {
     width: width,
     height: height,
     stream: args.contains('--stream'),
+    vegetation: !args.contains('--no-vegetation'),
     options: options,
   );
   final renderer = city.renderer;
@@ -464,6 +501,7 @@ Future<void> runDowntown(MetalBackend backend, List<String> args) async {
           warm.inMicroseconds + (flightSeconds - riverSeconds) * 1000000,
           warm.inMicroseconds + flightSeconds * 1000000,
           stream: args.contains('--stream'),
+          vegetation: city.renderer.foliage != null,
           optimizations: options.map((o) => o.name).toList(),
         );
       }

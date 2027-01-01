@@ -2,25 +2,26 @@ import 'package:scene_groom/scene_groom.dart';
 
 /// Both grass passes use the same guide shape and pigment range. Broader
 /// ribbons on the far grid retain coverage with fewer roots and segments.
-StrandSet _field(StrandGrid roots, int segments, double radius) => StrandSet(
-  roots: roots,
-  segments: segments,
-  rootRadius: radius,
-  tipRatio: .02,
-  taperPower: 1.65,
-  lean: .09,
-  shortening: .26,
-  colorA: (.052, .31, .16),
-  colorB: (.535, .72, .155),
-);
+StrandSet grassField(StrandGrid roots, int segments, double radius) =>
+    StrandSet(
+      roots: roots,
+      segments: segments,
+      rootRadius: radius,
+      tipRatio: .02,
+      taperPower: 1.65,
+      lean: .09,
+      shortening: .26,
+      colorA: (.052, .31, .16),
+      colorB: (.535, .72, .155),
+    );
 
 final parkGrass = Map<String, StrandSet>.unmodifiable({
-  'nearGrass': _field(
+  'nearGrass': grassField(
     StrandGrid(columns: 560, rows: 360, x: -5, z: -3, width: 9, depth: 5),
     4,
     .0039,
   ),
-  'farGrass': _field(
+  'farGrass': grassField(
     StrandGrid(
       columns: 480,
       rows: 240,
