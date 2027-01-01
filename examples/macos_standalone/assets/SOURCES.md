@@ -40,7 +40,7 @@ The converter processed 122,033,679 returns. It averaged 11,688,242 ground-class
 
 ## Downtown photography
 
-The following photographs from Wikimedia Commons were cropped, perspective corrected, resampled, and mipmapped into the layers of `facades.rgba.gz`. The renderer repeats and tints these materials. They do not identify the occupants or exact facades of the buildings shown. The adaptations retain the indicated licenses. Include these credits and license links with copies. The rendered downtown.jpg and example flight video are offered under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+The following photographs from Wikimedia Commons were cropped, perspective corrected, resampled, and mipmapped into the layers of `facades.rgba.gz`. The renderer repeats and tints these materials. They do not identify the occupants or exact facades of the buildings shown. The adaptations retain the indicated licenses. Include these credits and license links with copies. The rendered downtown.jpg, park.jpg and example flight video are offered under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 
 | Input | Photograph | Photographer | License |
 | --- | --- | --- | --- |

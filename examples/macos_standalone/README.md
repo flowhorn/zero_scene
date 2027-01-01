@@ -1,5 +1,7 @@
 # Scene on macOS
 
+This is experimental and changes often. See the [project status](../../README.md#status).
+
 This example animates a brass orrery using Scene's physically based materials,
 shadows and 3D primitives. The [Metal backend](../../packages/scene_metal/README.md)
 renders directly into a macOS window. The windowed app embeds the prebuilt
