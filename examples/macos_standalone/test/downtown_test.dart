@@ -6,6 +6,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:scene_metal/scene_metal.dart';
+import 'package:scene_metal/vegetation.dart' show grassNeighborhood;
 import 'package:test/test.dart';
 import 'package:vector_math/vector_math.dart';
 
@@ -347,6 +348,32 @@ void main() {
     expect(() => survey.coverGrid(Uint8List(0)), throwsFormatException);
   });
 
+  test(
+    'grass filter samples agree across edges and corners of adjacent patches',
+    () {
+      final masks = Uint16List.fromList([0xc3b9, 0x9101, 0x5341, 0x14e7]);
+      for (int z = 0; z < 2; z++) {
+        for (int x = 0; x < 2; x++) {
+          final (top, bottom) = grassNeighborhood(masks, 2, x, z);
+          final data = Float32List.fromList([
+            top.toDouble(),
+            bottom.toDouble(),
+          ]);
+          for (int j = 0; j < 6; j++) {
+            for (int i = 0; i < 6; i++) {
+              final u = x * 4 + i - 1, v = z * 4 + j - 1;
+              final expected = u < 0 || u >= 8 || v < 0 || v >= 8
+                  ? 0
+                  : (masks[(v ~/ 4) * 2 + u ~/ 4] >> (v % 4 * 4 + u % 4)) & 1;
+              expect((data[j ~/ 3].toInt() >> (j % 3 * 6 + i)) & 1, expected);
+            }
+          }
+        }
+      }
+      expect(() => grassNeighborhood(masks, 3, 0, 0), throwsArgumentError);
+    },
+  );
+
   test('park roots respect surveyed vegetation, paths and terrain', () {
     final cover = asset('cover'), crowns = asset('crowns');
     expect(cover.length, 4096 * 3072);
@@ -359,7 +386,11 @@ void main() {
     );
     final trees = Float32List.sublistView(asset('trees'));
     final field = downtownFoliage(land.atlas(), streets, roofs, trees);
-    expect(field.bands.length, 4);
+    expect(field.multiBand, isTrue);
+    expect(field.bands.length, 7);
+    expect(field.bands[4], (strips: 480, vertices: 42));
+    expect(field.bands[5], (strips: 1344, vertices: 8));
+    expect(field.bands[6], (strips: 32768, vertices: 8));
     expect(field.bands[0].strips, greaterThan(field.bands[1].strips));
     expect(field.bands[2].strips, greaterThan(field.bands[3].strips));
     int lawns = 0, clipped = 0, count = 0;
@@ -406,7 +437,7 @@ void main() {
     expect(lawns, greaterThan(1000));
     expect(clipped, greaterThan(100));
     var lowest = double.infinity;
-    for (int i = 7 * 60; i <= 11 * 60; i++) {
+    for (int i = 7 * 60; i <= 13 * 60; i++) {
       final eye = downtownCamera(i / 60).eye;
       final floor = land.component.heightAt(eye.x, eye.z);
       if (floor == null) continue;

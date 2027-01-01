@@ -5,12 +5,12 @@ import 'package:scene_metal/vegetation.dart';
 import 'package:scene_vegetation/scene_vegetation.dart';
 
 import 'downtown_terrain.dart';
-
 import 'traffic.dart' show flightSeconds;
 
 final _plants = MetalVegetation(
   grass: GrassPatch(),
   tree: TreeCrown(),
+  closeTree: spreadingElm,
   wind: MeadowWind(strength: 2),
   loopSeconds: flightSeconds.toDouble(),
 );
@@ -25,6 +25,8 @@ MetalMeshletFoliage downtownFoliage(
     throw const FormatException('Invalid tree table');
   }
   final patches = <double>[];
+  const columns = terrainWidth - 1, rows = terrainHeight - 1;
+  final masks = Uint16List(columns * rows);
   for (int z = 0; z < terrainHeight - 1; z++) {
     for (int x = 0; x < terrainWidth - 1; x++) {
       final a = (z * terrainWidth + x) * 4;
@@ -50,7 +52,17 @@ MetalMeshletFoliage downtownFoliage(
           }
         }
       }
+      masks[z * columns + x] = mask;
+    }
+  }
+
+  for (int z = 0; z < rows; z++) {
+    for (int x = 0; x < columns; x++) {
+      final mask = masks[z * columns + x];
       if (mask == 0) continue;
+      final (upper, lower) = grassNeighborhood(masks, columns, x, z);
+      final a = (z * terrainWidth + x) * 4;
+      final b = a + terrainWidth * 4;
       final y = (atlas[a] + atlas[a + 4] + atlas[b] + atlas[b + 4]) * .25;
       patches.addAll([
         x * 2.0 - 1023,
@@ -59,8 +71,8 @@ MetalMeshletFoliage downtownFoliage(
         2,
         0,
         mask.toDouble(),
-        0,
-        0,
+        upper.toDouble(),
+        lower.toDouble(),
       ]);
     }
   }
@@ -84,6 +96,7 @@ MetalMeshletFoliage downtownFoliage(
   return MetalMeshletFoliage(
     patches: Float32List.fromList(patches),
     bands: _plants.bands,
+    multiBand: true,
   );
 }
 
@@ -107,7 +120,8 @@ fragment float4 foliageFragment(PlantVertex in [[stage_in]],constant Frame& fram
     if(density<.17+.48*dot(q,q))discard_fragment();
     shading=.18+1.05*smoothstep(.3,.81,density);
   }
-  float3 lit=in.color*shading*mix(float3(.28,.34,.45),float3(1.43,1.18,.92),light)*(.42+.58*ao);
+  float3 pigment=in.barkUV.x>=0.?bark(in.barkUV,in.color):in.color;
+  float3 lit=pigment*shading*mix(float3(.28,.34,.45),float3(1.43,1.18,.92),light)*(.42+.58*ao);
   return float4(film(aerial(lit,length(ray),normalize(ray))),1);
 }
 ''';

@@ -169,7 +169,7 @@ Future<void> main(List<String> args) async {
                 rows
                     .where((r) {
                       final second = r[1] * flightSeconds / poses;
-                      return second >= 7 && second < 11;
+                      return second >= 7 && second < 13;
                     })
                     .map((r) => r[2]),
               ) /

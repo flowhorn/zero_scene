@@ -176,26 +176,6 @@ vertex Sprig flowers(uint v [[vertex_id]],uint i [[instance_id]],constant View& 
   return {view.vp*float4(pos,1),color,float2(side,u),-1.};
 }
 
-// Layer elongated patches of cork over deeper meandering fissures.
-// Coordinates follow each limb so the grain stays put as the camera moves.
-float barkNoise(float2 p) {
-  uint2 cell=as_type<uint2>(int2(floor(p)));
-  uint k=cell.x+cell.y*65537u;
-  float2 f=fract(p);
-  f=f*f*(3.-2.*f);
-  return mix(mix(rand01(k),rand01(k+1),f.x),
-             mix(rand01(k+65537),rand01(k+65538),f.x),f.y);
-}
-float3 bark(float2 uv,float3 color) {
-  float patch=barkNoise(uv*float2(7,4));
-  uv.x+=.053*patch+.018*barkNoise(uv*float2(21,9));
-  float ridges=barkNoise(uv*float2(33,4));
-  float fine=barkNoise(uv*float2(85,18));
-  float split=smoothstep(.22,.51,ridges+.26*(fine-.5));
-  color*=.39+.46*split+.45*patch+.40*(fine-.4);
-  return color+float3(.16,.18,.14)*smoothstep(.68,.82,patch*.68+fine*.32);
-}
-
 fragment float4 shade(Sprig in [[stage_in]]
 #ifdef PARK_DASH
                       ,texture2d<float> baked [[texture(1)]]
@@ -280,23 +260,14 @@ float3 elmPosition(float3 p) {
   return root+p;
 }
 vertex Sprig branches(uint v [[vertex_id]],uint i [[instance_id]],constant View& view [[buffer(0)]]) {
-  uint id=i/treeSegments;
-  Limb l=treeLimbs[id];
-  float u=float(i%treeSegments+(v&1))/float(treeSegments);
-  float3 p=at(l,u);
-  float3 axis=normalize(at(l,u+.001)-at(l,u-.001));
-  float3 x=normalize(cross(axis,float3(0,0,1)));
-  float theta=tau*float(v/2)/float(treeSides);
-  float3 n=x*cos(theta)+cross(axis,x)*sin(theta);
-  float flare=id==0 ? exp(-5.*max(p.y,0.)) : .0;
-  float rib=sin(5.*theta+3.*u)+.55*cos(8.*theta-u*4.);
-  float r=mix(l.radius.x,l.radius.y,u)+flare*(.145+.088*rib);
-  p=sway(p,view.eyeTime.w*tau/parkDuration)+n*(r*(1.+.037*rib));
+  TreeRing ring=treeRing(v,i,view.eyeTime.w*tau/parkDuration);
+  float3 p=ring.p,n=ring.normal;
+  float flare=ring.flare;
   float sun=saturate(dot(n,normalize(float3(.82,.55,.31))));
   float3 color=mix(float3(.104,.094,.084),float3(.25,.201,.154),n.y*.26+.34+.29*sun);
   color+=float3(.285,.219,.149)*sun*dapples(p.xy+float2(0,1.42),view.eyeTime.w*tau/parkDuration);
   color*=1.-.67*flare;
-  float2 uv=float2(theta*l.radius.x,u*distance(l.a,l.d));
+  float2 uv=ring.uv;
   return {view.vp*float4(elmPosition(p),1),color,uv,woodMaterial};
 }
 
@@ -312,18 +283,8 @@ vertex Sprig twigs(uint v [[vertex_id]],uint i [[instance_id]],constant View& vi
 
 vertex Sprig leaves(uint v [[vertex_id]],uint i [[instance_id]],constant View& view [[buffer(0)]]) {
   uint path=i/terminalLeaves, seed=i*11;
-  Limb l=shoot(path,treeDepth);
-  float t=view.eyeTime.w*tau/parkDuration;
-  float s=(float(i%terminalLeaves)+rand01(seed))/float(terminalLeaves);
-  float3 p=sway(at(l,s),t);
-  float2 d=direction(2.40*(i%terminalLeaves)+4.*rand01(path)+rand01(seed+1));
-  float wave=sin(21.*t+p.x*5.+p.z*7.);
-  float3 aim=normalize(float3(d.x,rand01(seed+2)-.69+.21*wave,d.y)+.56*normalize(l.d-l.a));
-  float3 crosswise=normalize(cross(aim,float3(.43*wave,1.,rand01(seed+3)-.5)));
   float u=float(v/2)/3., side=(v&1) ? 1. : -1.;
-  float w=sin(3.14159*u);
-  float size=(.078+.068*rand01(seed+4))*(.74+.56*rand01(path+371));
-  p+=size*(aim*u+crosswise*side*w*.34+float3(0,.17*w,0));
+  float3 p=treeLeaf(v,i,view.eyeTime.w*tau/parkDuration,1.);
   float light=dot(p,float3(.13,.19,.075))-.46+.37*rand01(path+88);
   light+=.17*sin(3.*p.x+4.*p.y)+.10*cos(p.z*4.-3.*p.y);
   float backlight=saturate(light+.26*rand01(seed+5)-.08);

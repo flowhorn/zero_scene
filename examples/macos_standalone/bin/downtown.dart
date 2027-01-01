@@ -31,9 +31,11 @@ final _route = <(Vector3, double, double)>[
   (Vector3(289, 11, 461), -21, -3),
   // Cross the railing, skim the lawn between the trees, then climb out
   // over the north side of the inlet before rejoining the tower run.
-  (Vector3(279, 7, 377), -14, -5),
-  (Vector3(269, 4.85, 343), 2, -7),
-  (Vector3(271, 6.35, 327), -12, 1),
+  (Vector3(281, 7, 377), -18, -4),
+  (Vector3(274.4, 5.8, 350), -13, 4),
+  (Vector3(269, 4.85, 343), -3, 1.5),
+  (Vector3(269.55, 4.75, 335), -9, -8),
+  (Vector3(273.8, 6.35, 327), -29, 12),
   (Vector3(261, 27, 315), -31, 16),
   (Vector3(207, 48, 278), -23, 12),
   (Vector3(184, 86, 201), -19, 3),
@@ -62,7 +64,7 @@ final _originalRoute = [
   ..._route.take(4),
   (Vector3(258, 22, 455), -27.0, 1.0),
   (Vector3(208, 45, 324), -22.0, 2.0),
-  ..._route.skip(10),
+  ..._route.skip(12),
 ];
 
 MeshletCamera downtownCamera(double seconds, {bool park = true}) {

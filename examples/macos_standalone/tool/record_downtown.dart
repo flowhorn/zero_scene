@@ -11,6 +11,8 @@ Future<void> main(List<String> args) async {
   final uhd = args.contains('--4k');
   final master = args.contains('--master');
   final smooth = args.contains('--smooth');
+  final offset = args.where((arg) => arg.startsWith('--start=')).firstOrNull;
+  final start = offset == null ? 0.0 : double.parse(offset.substring(8));
   final profile = args
       .where((a) => a.startsWith('--replay='))
       .firstOrNull
@@ -21,12 +23,21 @@ Future<void> main(List<String> args) async {
             arg != '--4k' &&
             arg != '--master' &&
             arg != '--smooth' &&
+            !arg.startsWith('--start=') &&
             !arg.startsWith('--replay='),
       )
       .toList();
+  if (!start.isFinite ||
+      start < 0 ||
+      start >= flightSeconds ||
+      (offset != null && profile != null)) {
+    throw ArgumentError(
+      'Use --start with an unprofiled flight and a time in [0, $flightSeconds)',
+    );
+  }
   if (args.isEmpty || args.length > 3 || (smooth && profile == null)) {
     throw ArgumentError(
-      'Expected [--4k] [--master] [--replay=stats.json [--smooth]] output.mp4 [frames] [seconds per frame]',
+      'Expected [--4k] [--master] [--start=seconds | --replay=stats.json [--smooth]] output.mp4 [frames] [seconds per frame]',
     );
   }
   final width = uhd ? 3840 : downtownWidth,
@@ -147,11 +158,11 @@ Future<void> main(List<String> args) async {
     ]);
     enc.stderr.listen(stderr.add);
     try {
-      await city.warmUp(color, downtownCamera(0));
+      await city.warmUp(color, downtownCamera(start));
       int cursor = 0, last = -1;
       late Uint8List pixels;
       for (int i = 0; i < count; i++) {
-        final time = i * step;
+        final time = start + i * step;
         if (frames.isNotEmpty) {
           // Sample the measured display timeline on the MP4's 60 Hz clock.
           // Hold a slow frame for its actual duration, including stalls.

@@ -57,10 +57,24 @@ float3 streetColor(float2 p,float width,constant Textures& t){
   if(max(abs(p.x),abs(p.y))>=1024)return float3(.17,.18,.19);
   float4 tile=t.streets.read(uint2((p+1024)*2));
   float ao=t.streets.sample(bilinear,.5+p/2048,level(0)).a;
-  // Soften the classified edges between paving and lawn at close range.
-  if(tile.r>0 && width<.05 && tile.g>tile.b){
-    float3 adjacent=t.streets.sample(bilinear,.5+p/2048,level(0)).rgb;
-    if(adjacent.r>.2)tile.rgb=mix(tile.rgb,adjacent,.74);
+  // Filter both sides of the lawn boundary. Never filter a road index as
+  // a color. Four bilinear taps smooth the half-metre land cover raster.
+  if(tile.r>.2 && width<.05){
+    float2 warp=float2(noise(p*2.7),noise(p.yx*3.1+19.))-.5;
+    float2 uv=.5+(p+.24*warp)/2048;
+    float2 stepUV=float2(.29,.12)/2048;
+    float2 crossUV=float2(-stepUV.y,stepUV.x);
+    float3 a=t.streets.sample(bilinear,uv+stepUV,level(0)).rgb;
+    float3 b=t.streets.sample(bilinear,uv-stepUV,level(0)).rgb;
+    float3 c=t.streets.sample(bilinear,uv+crossUV,level(0)).rgb;
+    float3 d=t.streets.sample(bilinear,uv-crossUV,level(0)).rgb;
+    if(min(min(a.r,b.r),min(c.r,d.r))>.20){
+      float3 soft=.25*(a+b+c+d);
+      float stone=smoothstep(.016,.11,soft.b-soft.g+.122);
+      float grit=.17*(noise(p*46.)-.5)+.095*(noise(p*13.)-.5);
+      soft*=1.+stone*grit*(1.-smoothstep(.004,.012,width));
+      tile.rgb=mix(soft,tile.rgb,smoothstep(.033,.05,width));
+    }
   }
   if(tile.r>0)return pow(tile.rgb,float3(2.2))*ao;
   uint slot=uint(round(tile.g*255))*256+uint(round(tile.b*255));
@@ -534,6 +548,7 @@ fragment float4 meshFragment(Surface in [[stage_in]],constant Frame& frame [[buf
       float coverage=.54*leaves+.46*fleck;
       bool spray=id>=128;
 #ifdef PARK_WIND
+      if(in.mirror>0 && coverage<.84*(1.-smoothstep(6.,13.,d)))discard_fragment();
       // Thin the baked solid crown under the close, wind-driven boughs.
       if(!spray && coverage<.68*(1.-smoothstep(42.,74.,d)))discard_fragment();
 #endif
@@ -552,6 +567,9 @@ fragment float4 meshFragment(Surface in [[stage_in]],constant Frame& frame [[buf
     if(family==9u){
       color=float3(.104,.062,.032);
 #ifdef PARK_WIND
+      // Give the curved trunk the foreground. Preserve the baked timber
+      // for reflections, which deliberately use the cheaper tree.
+      if(in.mirror>0 && d<11. && noise(p.xz*67.+p.y*41.)>smoothstep(7.,11.,d))discard_fragment();
       float2 grain=float2(p.x+p.z+.012*sin(3*p.y),p.y*.056);
       color*=.51+.61*noise(grain*38)+.47*noise(grain*129);
 #endif

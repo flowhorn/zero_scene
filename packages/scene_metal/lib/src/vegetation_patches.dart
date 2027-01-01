@@ -1,11 +1,41 @@
 part of '../vegetation.dart';
 
+/// Extend a 4x4 blade mask by one cell on all sides for filtering across
+/// patch boundaries. Two 18-bit integers fit losslessly into data.zw.
+/// Outside the field is bare. The original mask in data.y still gates roots.
+(int, int) grassNeighborhood(Uint16List masks, int columns, int x, int z) {
+  if (columns <= 0 || masks.length % columns != 0) {
+    throw ArgumentError('Invalid mask grid');
+  }
+  final rows = masks.length ~/ columns;
+  RangeError.checkValidIndex(x, masks, 'x', columns);
+  RangeError.checkValidIndex(z, masks, 'z', rows);
+  int half(int start) {
+    int bits = 0;
+    for (int j = 0; j < 3; j++) {
+      final v = z * 4 + start + j;
+      if (v < 0 || v >= rows * 4) continue;
+      for (int i = 0; i < 6; i++) {
+        final u = x * 4 + i - 1;
+        if (u < 0 || u >= columns * 4) continue;
+        final mask = masks[(v >> 2) * columns + (u >> 2)];
+        final bit = (mask >> ((v & 3) * 4 + (u & 3))) & 1;
+        bits |= bit << (6 * j + i);
+      }
+    }
+    return bits;
+  }
+
+  return (half(-1), half(2));
+}
+
 /// Meshlet material adapter. Supply grass patches with a row-major 4x4
 /// occupancy mask in data.y, or crowns with radius and seed in data.xy.
 /// The material provides terrainUV, hash, pi, bilinear and foliageFragment.
 final class MetalVegetation {
   MetalVegetation({
     required this.grass,
+    this.closeTree,
     required this.tree,
     required this.wind,
     required this.loopSeconds,
@@ -15,6 +45,9 @@ final class MetalVegetation {
     }
   }
 
+  /// Use the same branching model as a standalone tree for close views.
+  /// Enable MetalMeshletFoliage.multiBand when this is set.
+  final BranchingTree? closeTree;
   final GrassPatch grass;
   final TreeCrown tree;
   final MeadowWind wind;
@@ -25,6 +58,11 @@ final class MetalVegetation {
       (strips: field.count, vertices: field.verticesPerStrip),
     (strips: tree.nearStrips, vertices: 6),
     (strips: tree.farStrips, vertices: 6),
+    if (closeTree case final model?) ...[
+      (strips: model.limbStrips, vertices: model.ringVertices),
+      (strips: model.twigCount, vertices: 8),
+      (strips: model.leafCount, vertices: 8),
+    ],
   ];
 
   String get windSource =>
@@ -35,18 +73,107 @@ float2 windAt(float2 p,float seconds){
 }
 ''';
 
+  String _branchSource(BranchingTree model) =>
+      '''
+${branchingTreeSource(model)}
+
+// Keep the cheaper crown in reflections. In the main view, layer the
+// scaffold over it first, then replace the moving sprays with real leaves.
+uint foliageMask(FoliagePatch p,float d,bool mirror){
+  int level=foliageBand(p,d,mirror);
+  if(level<0)return 0;
+  if(level!=2||mirror||d>=24.)return 1u<<level;
+  uint mask=(1u<<4)|(1u<<5);
+  if(d<16.)mask|=1u<<6;
+  if(d>9.)mask|=1u<<2;
+  return mask;
+}
+
+float2 rotateTree(float2 p,float2 axis){
+  return p.x*axis+p.y*float2(-axis.y,axis.x);
+}
+
+PlantVertex detailedTree(uint v,uint i,uint band,FoliagePatch patch,
+    texture2d<float> heights,constant Frame& frame){
+  float r=patch.data.x;
+  float3 center=patch.sphere.xyz;
+  float d=distance(center,frame.eyeTime.xyz);
+  float3 base=float3(center.x,heights.sample(bilinear,terrainUV(center.xz,heights),level(0)).r,center.z);
+  uint seed=uint(patch.data.y);
+  float2 axis=direction(2.*pi*rand01(seed+92u));
+  float width=r*.255;
+  float height=(${tree.baseHeight}+${1 + tree.centerScale}*r)/6.;
+  float3 scale=float3(width,height,width*(.89+.22*rand01(seed+61u)));
+  float time=frame.eyeTime.w*(6.28318530718/$loopSeconds)+rand01(seed+16u)*6.28;
+  float fade=1.-smoothstep(17.,24.,d);
+  float3 p,color;
+  float2 uv=float2(-1);
+  if(band==4){
+    TreeRing ring=treeRing(v,i,time,fade);
+    p=ring.p;
+    float2 n=rotateTree(ring.normal.xz,axis);
+    float light=saturate(dot(float3(n.x,ring.normal.y,n.y),normalize(float3(.36,.5,.78))));
+    color=mix(float3(.062,.042,.026),float3(.18,.131,.084),.25+.68*light);
+    color*=1.-.56*ring.flare;
+    uv=ring.uv;
+  }else if(band==5){
+    Limb l=twigAt(i);
+    float u=float(v/2)/3.;
+    p=sway(at(l,u),time);
+    float3 eye=frame.eyeTime.xyz-base;
+    eye.xz=rotateTree(eye.xz,float2(axis.x,-axis.y));
+    float3 across=normalize(cross(l.d-l.a,p-eye/scale));
+    p+=((v&1)?1.:-1.)*across*mix(l.radius.x,l.radius.y,u)*fade;
+    color=float3(.092,.066,.034);
+  }else{
+    uint path=i/terminalLeaves;
+    float rank=rand01(path+9341u);
+    float leafScale=1.-smoothstep(9.+rank*3.,13.+rank*3.,d);
+    p=treeLeaf(v,i,time,leafScale*1.16);
+    float exposure=saturate(.17*p.y+.24*rand01(path+88u)-.27+.11*sin(p.z*4.-3.*p.y));
+    float warmth=rand01(path+seed*911u);
+    color=mix(float3(.032,.077,.018),float3(.158,.26,.052),exposure);
+    color=mix(color,float3(.27,.182,.039),smoothstep(.88,1.,warmth)*.63);
+    color*=(.65+.65*rand01(i*11u+6u))*(.82+.24*float(v/2)/3.);
+  }
+  p*=scale;
+  p.xz=rotateTree(p.xz,axis);
+  PlantVertex result=plant(base+p,color,frame,false);
+  result.barkUV=uv;
+  return result;
+}
+''';
+
   String get vertexSource =>
       '''
 ${grassRootSource(grass)}
 constant uint leavesPerBranch=${tree.leaves}u, coarseLeaves=${tree.coarseLeaves}u, leaderCount=${tree.leaders}u;
-struct PlantVertex { float4 clip [[position]]; float3 world; float3 color; float2 spray; };
+struct PlantVertex {
+  float4 clip [[position]]; float3 world; float3 color; float2 spray; float2 barkUV;
+};
 
 int foliageBand(FoliagePatch patch,float d,bool mirror) {
   if(patch.data.x==0)return d>${grass.lod.cull}?-1:(d<${grass.lod.coarse}&&!mirror?0:1);
   return d>${tree.lod.cull}?-1:(d<${tree.lod.coarse}&&!mirror?2:3);
 }
 PlantVertex plant(float3 p,float3 color,constant Frame& frame,bool mirror){
-  return {frame.vp*float4(p.x,mirror?-p.y:p.y,p.z,1),p,color,float2(0)};
+  return {frame.vp*float4(p.x,mirror?-p.y:p.y,p.z,1),p,color,float2(0),float2(-1)};
+}
+// Quadratic filter over the surrounding cells. At a shared boundary the
+// outer tap vanishes and both patches use the same two interior samples.
+float3 lawnWeights(float t){
+  float2 ends=.5*float2((1.-t)*(1.-t),t*t);
+  return float3(ends.x,1.-ends.x-ends.y,ends.y);
+}
+float lawnRow(uint2 mask,uint row,uint col,float3 weights){
+  uint bits=(row<3?mask.x:mask.y)>>(6*(row%3)+col);
+  return dot(weights,float3(bits&1,(bits>>1)&1,(bits>>2)&1));
+}
+float lawnCoverage(uint2 mask,uint2 cell,float2 uv){
+  if(all(mask==0u)||all(mask==262143u))return 1.;
+  float3 x=lawnWeights(uv.x);
+  return dot(lawnWeights(uv.y),float3(lawnRow(mask,cell.y,cell.x,x),
+    lawnRow(mask,cell.y+1,cell.x,x),lawnRow(mask,cell.y+2,cell.x,x)));
 }
 PlantVertex lawn(uint v,uint i,uint band,uint id,FoliagePatch patch,
     texture2d<float> heights,constant Frame& frame,bool mirror){
@@ -58,7 +185,7 @@ PlantVertex lawn(uint v,uint i,uint band,uint id,FoliagePatch patch,
   float2 p=patch.sphere.xz+field.origin+offset;
   uint bit=1u<<(4*sub.y+sub.x);
   bool valid=(uint(patch.data.y)&bit)!=0;
-  if(!valid)return {float4(2,2,2,1),float3(0),float3(0),float2(0)};
+  if(!valid)return {float4(2,2,2,1),float3(0),float3(0),float2(0),float2(-1)};
   float y=heights.sample(bilinear,terrainUV(p,heights),level(0)).r;
   float d=distance(frame.eyeTime.xyz,float3(p.x,y,p.y));
   bool retained=root.retained;
@@ -71,12 +198,14 @@ PlantVertex lawn(uint v,uint i,uint band,uint id,FoliagePatch patch,
   float3 growth=grassVariation(p);
   float tuft=.34*growth.x+.43*growth.y+.23*growth.z;
   float lush=smoothstep(.15,.83,tuft);
-  float h=(.052+.124*rand01(seed*7+4)+.126*lush)*fade;
+  float coverage=lawnCoverage(uint2(patch.data.zw),sub,fract(offset*${4 / grass.size}));
+  float edge=smoothstep(.48,.91,coverage+.14*(growth.y-.5)+.095*(hue-.5));
+  float h=(.052+.124*rand01(seed*7+4)+.126*lush)*fade*edge;
   float f=float(v/2)*field.stepSize;
   float2 bend=axis*(.18+.46*hue)+.42*windAt(p,frame.eyeTime.w)
       +.22*direction(2*pi*(growth.y+.24*growth.z));
   float radius=retained?mix(meadow[0].radius,meadow[1].radius,blend):field.radius;
-  float side=(v&1?1.:-1.)*radius*(.7+.6*rand01(seed*7+6));
+  float side=(v&1?1.:-1.)*edge*radius*(.7+.6*rand01(seed*7+6));
   float2 q=p+h*f*(f*bend+field.lean*axis)
       +side*(1.-field.taper*pow(f,field.taperPower))*float2(-axis.y,axis.x);
   y+=h*f*(1.-field.shortening*dot(bend,bend)*f*f)-.019;
@@ -94,6 +223,9 @@ PlantVertex canopy(uint v,uint i,uint band,uint id,FoliagePatch patch,
   c.y=${tree.baseHeight}+${tree.centerScale}*r+heights.sample(bilinear,terrainUV(c.xz,heights),level(0)).r;
   float d=distance(c,frame.eyeTime.xyz);
   float fade=1.-smoothstep(${tree.lod.fadeStart},${tree.lod.fadeEnd},d);
+#ifdef FOLIAGE_MASK
+  if(!mirror)fade*=smoothstep(9.,16.,distance(patch.sphere.xyz,frame.eyeTime.xyz));
+#endif
   float blend=mirror?1.:smoothstep(${tree.lod.blendStart},${tree.lod.coarse},d);
   uint leader=scramble(id*337u+branch%leaderCount);
   float2 dir=direction(float(branch%leaderCount)*2.39996+r+.69*rand01(leader));
@@ -151,6 +283,7 @@ PlantVertex canopy(uint v,uint i,uint band,uint id,FoliagePatch patch,
   }
   return plant(p,color,frame,mirror);
 }
+${closeTree == null ? '' : _branchSource(closeTree!)}
 vertex PlantVertex foliageVertex(constant SceneTable& scene [[buffer(0)]],
     constant Frame& frame [[buffer(1)]],device const FoliagePatch *patches [[buffer(2)]],
     device const uint *ids [[buffer(3)]],uint v [[vertex_id]],
@@ -158,6 +291,9 @@ vertex PlantVertex foliageVertex(constant SceneTable& scene [[buffer(0)]],
   uint band=base/2, i=instance-base, strips=stripCount[band];
   uint id=ids[band*patchCount+i/strips];
   bool mirror=(base&1u)!=0;
+#ifdef FOLIAGE_MASK
+  if(band>=4)return detailedTree(v,i%strips,band,patches[id],scene.heights,frame);
+#endif
   if(band<2)return lawn(v,i%strips,band,id,patches[id],scene.heights,frame,mirror);
   return canopy(v,i%strips,band,id,patches[id],scene.heights,frame,mirror);
 }

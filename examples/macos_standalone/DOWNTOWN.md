@@ -30,7 +30,11 @@ dart run bin/main.dart --downtown --stats --all-optimizations --no-hi-z
 
 Rebuild `simple.bin.gz` with the [existing CityGML conversion](assets/SOURCES.md). The benchmark also exercises two combinations. `withoutHiZ` runs the first four changes together. `balanced` uses GPU selection, narrower fades and material LOD.
 
-## LiDAR flight on the display
+## Elm detail on the display
+
+The current 40-second flight slows down beside the trees. In one 1920 × 1080 run on an Apple M1 Pro on battery, the whole flight averaged 64.6 presented FPS (15.47 ms mean interval, 33.33 ms p95). The park pass from 7 to 13 seconds averaged 45.6 FPS. All 89 tiles remained resident. The route and power conditions differ from the measurements below, so these runs cannot isolate the cost of the new vegetation.
+
+## LiDAR flight on the display before the elm update
 
 ```sh
 dart run bin/main.dart --downtown --stats --preview --profile=build/lidar.json
@@ -42,7 +46,7 @@ Use the same revision for profiling and replay because the camera and assets cha
 
 ## Waterfront vegetation before the LiDAR update
 
-Run `build/flight-bench/bundle/bin/benchmark_downtown build/park-bench --vegetation --images` to compare the original ground and baked trees (`bare`) against wind-driven grass and canopy detail (`planted`). Both modes use all five optimizations and the same new route. `parkGpuMs` averages the four seconds from 7 s up to 11 s. Both cameras select patches independently, with coarser geometry in the reflection. The untimed cluster count covers meshlets only.
+Run `build/flight-bench/bundle/bin/benchmark_downtown build/park-bench --vegetation --images` to compare the original ground and baked trees (`bare`) against wind-driven grass and canopy detail (`planted`). Both modes use all five optimizations and the same new route. The current `parkGpuMs` covers 7 s up to 13 s. The historical table below used 7 s up to 11 s. Both cameras select patches independently, with coarser geometry in the reflection. The untimed cluster count covers meshlets only.
 
 At 1920 × 1080 on an Apple M1 Pro, three interleaved sweeps produced 1,200 timed frames per mode, including 120 in the park. The Mac was running on battery with concurrent builds. These are offscreen Metal times, so compare the paired modes within this run.
 

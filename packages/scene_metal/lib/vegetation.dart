@@ -1,6 +1,8 @@
 /// Metal adapters for the pure Dart grass and tree profiles in scene_vegetation.
 library;
 
+import 'dart:typed_data';
+
 import 'package:scene_groom/scene_groom.dart';
 import 'package:scene_vegetation/scene_vegetation.dart';
 
@@ -121,6 +123,59 @@ Limb twigAt(uint i) {
     depth++;
   }
   return shoot(i,depth);
+}
+
+// Layer elongated patches of cork over deeper meandering fissures.
+// Coordinates follow each limb so the grain stays put as the camera moves.
+float barkNoise(float2 p) {
+  uint2 cell=as_type<uint2>(int2(floor(p)));
+  uint k=cell.x+cell.y*65537u;
+  float2 f=fract(p);
+  f=f*f*(3.-2.*f);
+  return mix(mix(rand01(k),rand01(k+1),f.x),
+             mix(rand01(k+65537),rand01(k+65538),f.x),f.y);
+}
+float3 bark(float2 uv,float3 color) {
+  float patch=barkNoise(uv*float2(7,4));
+  uv.x+=.053*patch+.018*barkNoise(uv*float2(21,9));
+  float ridges=barkNoise(uv*float2(33,4));
+  float fine=barkNoise(uv*float2(85,18));
+  float split=smoothstep(.22,.51,ridges+.26*(fine-.5));
+  color*=.39+.46*split+.45*patch+.40*(fine-.4);
+  return color+float3(.16,.18,.14)*smoothstep(.68,.82,patch*.68+fine*.32);
+}
+
+struct TreeRing {float3 p,normal; float2 uv; float flare;};
+TreeRing treeRing(uint v,uint i,float time,float width=1.){
+  uint id=i/treeSegments;
+  Limb l=treeLimbs[id];
+  float u=float(i%treeSegments+(v&1))/float(treeSegments);
+  float3 p=at(l,u);
+  float3 axis=normalize(at(l,u+.001)-at(l,u-.001));
+  float3 x=normalize(cross(axis,float3(0,0,1)));
+  float theta=6.28318530718*float(v/2)/float(treeSides);
+  float3 n=x*cos(theta)+cross(axis,x)*sin(theta);
+  float flare=id==0 ? exp(-5.*max(p.y,0.)) : .0;
+  float rib=sin(5.*theta+3.*u)+.55*cos(8.*theta-u*4.);
+  float r=mix(l.radius.x,l.radius.y,u)+flare*(.145+.088*rib);
+  p=sway(p,time)+n*(r*width*(1.+.037*rib));
+  return {p,n,float2(theta*l.radius.x,u*distance(l.a,l.d)),flare};
+}
+
+float3 treeLeaf(uint v,uint i,float t,float scale){
+  uint path=i/terminalLeaves, seed=i*11;
+  Limb l=shoot(path,treeDepth);
+  float s=(float(i%terminalLeaves)+rand01(seed))/float(terminalLeaves);
+  float3 p=sway(at(l,s),t);
+  float2 d=direction(2.40*(i%terminalLeaves)+4.*rand01(path)+rand01(seed+1));
+  float wave=sin(21.*t+p.x*5.+p.z*7.);
+  float3 aim=normalize(float3(d.x,rand01(seed+2)-.69+.21*wave,d.y)+.56*normalize(l.d-l.a));
+  float3 crosswise=normalize(cross(aim,float3(.43*wave,1.,rand01(seed+3)-.5)));
+  float u=float(v/2)/3., side=(v&1) ? 1. : -1.;
+  float w=sin(3.14159*u);
+  float size=(.078+.068*rand01(seed+4))*(.74+.56*rand01(path+371));
+  p+=scale*size*(aim*u+crosswise*side*w*.34+float3(0,.17*w,0));
+  return p;
 }
 ''';
 }

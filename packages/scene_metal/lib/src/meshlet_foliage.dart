@@ -2,16 +2,20 @@ part of '../scene_metal.dart';
 
 /// Static patch data (bounding sphere + four material parameters) and the
 /// triangle strips emitted per patch at each detail level. The material
-/// supplies foliageBand, foliageVertex and foliageFragment. A negative band
-/// skips a patch; each remaining patch contributes to exactly one draw.
+/// supplies foliageVertex, foliageFragment and a selector. The default
+/// foliageBand returns one band or a negative number to skip the patch.
+/// With [multiBand], foliageMask returns a bit per draw so a visible plant
+/// can emit multiple kinds of geometry from one culling decision.
 final class MetalMeshletFoliage {
   MetalMeshletFoliage({
     required this.patches,
+    this.multiBand = false,
     required List<({int strips, int vertices})> bands,
   }) : bands = List.unmodifiable(bands) {
     if (patches.isEmpty ||
         patches.length % 8 != 0 ||
         patches.any((x) => !x.isFinite) ||
+        (multiBand && bands.length > 32) ||
         bands.isEmpty) {
       throw ArgumentError('Expected finite foliage records and detail bands');
     }
@@ -28,19 +32,25 @@ final class MetalMeshletFoliage {
     }
   }
 
+  final bool multiBand;
   final Float32List patches;
   final List<({int strips, int vertices})> bands;
   int get count => patches.length ~/ 8;
 
   String get _source =>
       '''
+${multiBand ? '#define FOLIAGE_MASK 1' : ''}
 constant uint patchCount = ${count}u, bandCount = ${bands.length}u;
 constant uint stripCount[] = {${bands.map((b) => '${b.strips}u').join(',')}};
 '''
       r'''
 struct FoliagePatch { float4 sphere, data; };
 struct StripDraw { uint vertices; atomic_uint instances; uint start, base; };
+#ifdef FOLIAGE_MASK
+uint foliageMask(FoliagePatch patch,float distance,bool mirror);
+#else
 int foliageBand(FoliagePatch patch, float distance, bool mirror);
+#endif
 kernel void selectFoliage(constant Frame& frame [[buffer(1)]],
     device const FoliagePatch *patches [[buffer(3)]],
     device StripDraw *args [[buffer(4)]],device uint *ids [[buffer(5)]],
@@ -53,17 +63,32 @@ kernel void selectFoliage(constant Frame& frame [[buffer(1)]],
   FoliagePatch p=patches[i];
   float4 c=p.sphere;
   if(mirror)c.y=-c.y;
-  int band=foliageBand(p,distance(c.xyz,frame.eyeTime.xyz),mirror);
+  float d=distance(c.xyz,frame.eyeTime.xyz);
+#ifdef FOLIAGE_MASK
+  uint mask=foliageMask(p,d,mirror);
+  if(!mask)return;
+#else
+  int band=foliageBand(p,d,mirror);
   if(band<0||uint(band)>=bandCount)return;
+#endif
   for(uint j=0;j<6;j++){
     if(dot(frame.planes[j],float4(c.xyz,1)) < -c.w)return;
   }
 #ifdef HIZ
   if(!mirror&&!passesDepth(c,frame,pyramid))return;
 #endif
-  uint strips=stripCount[band];
-  uint dst=atomic_fetch_add_explicit(&args[band].instances,strips,memory_order_relaxed);
-  ids[band*patchCount+dst/strips]=i;
+#ifdef FOLIAGE_MASK
+  while(mask){
+    uint band=ctz(mask);
+    mask&=mask-1;
+    if(band>=bandCount)break;
+#endif
+    uint strips=stripCount[band];
+    uint dst=atomic_fetch_add_explicit(&args[band].instances,strips,memory_order_relaxed);
+    ids[band*patchCount+dst/strips]=i;
+#ifdef FOLIAGE_MASK
+  }
+#endif
 }
 ''';
 }
