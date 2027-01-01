@@ -18,6 +18,8 @@ import 'package:ffi/ffi.dart';
 import 'package:image/image.dart' as img;
 import 'package:objective_c/objective_c.dart' as objc;
 import 'package:zero_scene_gpu/gpu_backend.dart';
+import 'package:zero_scene_renderer/zero_scene_renderer.dart';
+import 'package:vector_math/vector_math.dart' show Frustum, Matrix4, Vector3;
 import 'package:scene_core/host.dart';
 import 'package:zero_scene_gpu/shader_bundle.dart' as bundle;
 
@@ -28,6 +30,8 @@ part 'src/commands.dart';
 part 'src/native_commands.dart';
 part 'src/compute.dart';
 part 'src/multi_draw.dart';
+part 'src/meshlet_renderer.dart';
+part 'src/meshlet_shaders.dart';
 part 'src/host.dart';
 part 'src/window.dart';
 

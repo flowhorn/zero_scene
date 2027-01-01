@@ -2,7 +2,7 @@
 
 Run [Scene](https://github.com/bdero/flutter_scene) on Apple Silicon with Dart and Metal. The macOS host renders directly to a `CAMetalLayer`. The same renderer runs headlessly on the Dart VM for tests and benchmarks.
 
-![A frame from the heterogeneous city benchmark](examples/macos_standalone/skyline.png)
+![Lower Manhattan from the Hudson rendered by the Metal backend](examples/macos_standalone/meshlets.png)
 
 ## Run the city
 
@@ -14,12 +14,14 @@ cd zero_scene
 dart run tool/bootstrap.dart
 cd examples/macos_standalone
 dart pub get
-dart run bin/main.dart --city --instanced
+dart run bin/main.dart --waterfront
 ```
 
 The first windowed launch downloads a checksum-pinned [Flutter Zero](https://github.com/knopp/flutter_zero) runtime. Add `--hot` for the debug runtime with automatic reload on save. Headless rendering uses the installed Dart VM directly.
 
-From the same directory, try the orrery, the compute-driven field or the city with temporal occlusion culling.
+The [waterfront](examples/macos_standalone/README.md#lower-manhattan) uses a standalone render graph, resident geometry, Metal argument buffers, compute culling and indexed indirect draws. It is an experimental path alongside the existing Scene renderer. The camera moves along the Hudson while a second pass renders the skyline reflected in the river.
+
+From the same directory, try the orrery, the compute-driven field or the original synthetic city with temporal occlusion culling.
 
 ```sh
 dart run bin/main.dart --hot
@@ -36,6 +38,7 @@ Run these commands from `examples/macos_standalone`. The comparisons with Flutte
 
 | Experiment | Command |
 | --- | --- |
+| Lower Manhattan with direct drawing, whole parts and meshlets | `dart run tool/compare_meshlets.dart` |
 | Scene workloads on Flutter GPU and Metal | `dart run tool/compare.dart` |
 | InstancedMesh city with Dart and GPU culling | `dart run tool/compare_instanced_city.dart` |
 | Six Metal visibility paths including LOD and Hi-Z, standalone Dart only | `dart run tool/compare_visibility.dart` |
@@ -53,6 +56,7 @@ This experiment started in [flutter_scene#790](https://github.com/bdero/flutter_
 
 - [third_party/flutter_scene](third_party/flutter_scene) pins upstream master at [246f7207](https://github.com/bdero/flutter_scene/commit/246f72079d7b437295581b0d3c41349d4f92ce38) using a Git submodule.
 - [zero_scene_gpu](packages/zero_scene_gpu) imports the pinned internal GPU interfaces and supplies the experimental indexed draw helpers. These interfaces may change between upstream revisions.
+- [zero_scene_renderer](packages/zero_scene_renderer) schedules render passes and partitions indexed geometry into meshlets in plain Dart.
 - [scene_metal](packages/scene_metal/README.md) owns the Metal backend, native command encoder, macOS host and packaged shaders. Its [apple_metal dependency](https://github.com/hippolabs-org/dart-metal/commit/91ca3046c5057061b91f39f78b07ecc067627174) is pinned separately.
 - [Bootstrap](tool/bootstrap.dart) extracts the pinned `scene3d` into an ignored directory under `packages/` and applies [the renderer patch](patches/scene3d.patch). Both benchmark hosts use this copy. The patch carries GPU instance culling, indirect draws, LOD and Hi-Z from the experiment. The depth sampling path is enabled only on this Metal backend.
 
@@ -60,4 +64,4 @@ When changing the upstream pin or patch, move the generated `packages/scene3d` a
 
 ## License
 
-[MIT](LICENSE). Includes code from Brandon DeRosier and the Scene contributors.
+[MIT](LICENSE). Includes code from Brandon DeRosier and the Scene contributors. See the [waterfront asset credits](examples/macos_standalone/assets/SOURCES.md) for the NYC data and sky photograph.

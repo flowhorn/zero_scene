@@ -485,7 +485,7 @@ packages:
     source: hosted
     version: "1.4.0"
   vector_math:
-    dependency: "direct dev"
+    dependency: "direct main"
     description:
       name: vector_math
       sha256: fa49e1674cb84acb900141714e6c6e1f9ae099827c24d141430ff6819db4e1bc
@@ -563,5 +563,12 @@ packages:
       relative: true
     source: path
     version: "0.0.0"
+  zero_scene_renderer:
+    dependency: "direct main"
+    description:
+      path: "../../packages/zero_scene_renderer"
+      relative: true
+    source: path
+    version: "0.0.0"
 sdks:
-  dart: ">=3.13.5 <4.0.0"
+  dart: ">=3.13.0 <4.0.0"

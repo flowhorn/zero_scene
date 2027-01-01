@@ -43,6 +43,25 @@ the [packaged shaders](../../packages/scene_metal/assets/macos) and compiles
 them through Metal on demand. Headless mode uses the installed Dart VM
 and skips the Flutter Zero download.
 
+## Lower Manhattan
+
+![The waterfront rendered at 1600 × 900](meshlets.png)
+
+Run these commands from `examples/macos_standalone` after bootstrap and `dart pub get`.
+
+```sh
+dart run bin/main.dart --waterfront
+dart run bin/main.dart --waterfront --hot
+dart run bin/main.dart --waterfront --headless --time=18
+dart run tool/compare_meshlets.dart
+```
+
+The [city builder](bin/meshlet_city.dart) fits oriented boxes to 3,790 Lower Manhattan footprints. Roof heights, orientation and locations come from NYC Open Data. The facades, setbacks, crowns, shoreline and boats are approximations. A photographed sky lights the glass. The [material](bin/waterfront.dart) traces rays through a two-metre roof grid to estimate shadows and nearby reflections. A separate planar pass mirrors geometry at sea level, then the main pass samples it through moving waves. See [asset sources and regeneration](assets/SOURCES.md).
+
+The default path tests each vertical band and roof separately. Use `--objects` for one bounding box per building part or `--direct` for an unculled instanced draw per view. Both cameras share the union of their visible parts. Add `--stress` for extra rooftop equipment. Headless images go to `.dart_tool/meshlets.png`, `meshlets-objects.png` or `meshlets-direct.png`. The `--time` value selects a time in seconds for headless rendering. Restart after changing shader source or geometry to recreate resident resources.
+
+The benchmark runs the same 16-second flight sampled at 120 fixed positions for each mode in three rotated orders. Each trial warms up for 18 frames and uses three offscreen targets at 1600 × 900. Each frame submits both views in one command buffer. The tool checks compacted IDs and compares three reference frames outside the timed section. It rejects a change affecting over 0.1% of pixels or an average sum of absolute channel differences over 0.01 per pixel on the 8-bit scale. Triangle counts are per view. The runner writes `build/meshlets.json` and reports medians across trials. Headless throughput includes pipeline overlap. The GPU timestamp intervals can overlap across submissions and their reciprocal does not predict display FPS.
+
 ## GPU-driven field
 
 From this directory, run any of the following with the same standalone SDK.

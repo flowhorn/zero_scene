@@ -1,0 +1,531 @@
+part of '../scene_metal.dart';
+
+/// Camera matrix uses the same -w..w clip depth as vector_math. The backend
+/// uses reversed depth for Metal after extracting the six normalized culling planes.
+final class MeshletCamera {
+  const MeshletCamera({
+    required this.viewProjection,
+    required this.eye,
+    required this.seconds,
+  });
+  final Matrix4 viewProjection;
+  final Vector3 eye;
+  final double seconds;
+
+  void _write(Float32List data, MetalMeshletRenderer renderer) {
+    final matrix = Matrix4.copy(viewProjection);
+    final f = Frustum.matrix(matrix);
+    matrix.setRow(2, (matrix.getRow(3) - matrix.getRow(2)) * .5);
+    data.setAll(0, matrix.storage);
+    var at = 16;
+    for (final plane in [
+      f.plane0,
+      f.plane1,
+      f.plane2,
+      f.plane3,
+      f.plane4,
+      f.plane5,
+    ]) {
+      data.setAll(at, plane.normal.storage);
+      data[at + 3] = plane.constant;
+      at += 4;
+    }
+    data.setAll(40, eye.storage);
+    data[43] = seconds;
+    Uint32List.view(data.buffer)
+      ..[44] = renderer.instanceCount
+      ..[45] = renderer.clusterCount
+      ..[46] = (renderer.direct ? 1 : 0) | (renderer.planarReflection ? 2 : 0);
+    data[47] = renderer.width / renderer.height;
+  }
+}
+
+/// One resident immutable scene, one compiled plan, and a bounded pool of
+/// per-submission scratch sets. Use a separate renderer per target size.
+/// [direct] draws the same geometry in a single unculled instanced draw.
+final class MetalMeshletRenderer {
+  MetalMeshletRenderer(
+    this.backend,
+    MeshletScene scene, {
+    required this.width,
+    required this.height,
+    this.direct = false,
+    this.planarReflection = false,
+    List<Texture> materialTextures = const [],
+    this.framesInFlight = 3,
+    String? materialSource,
+  }) : materialTextures = List.unmodifiable(materialTextures),
+       instanceCount = scene.count,
+       clusterCount = scene.geometry.clusters.length,
+       indexCount = scene.geometry.indices.length {
+    RangeError.checkValueInInterval(framesInFlight, 1, 3, 'framesInFlight');
+    for (final texture in materialTextures) {
+      if (texture is! _Texture ||
+          texture.context != backend._context ||
+          !texture.enableShaderReadUsage ||
+          !texture.isValid) {
+        throw ArgumentError('Expected a readable Metal texture');
+      }
+    }
+    if (width < 1 || height < 1) {
+      throw ArgumentError('Expected positive dimensions');
+    }
+    if (!direct && !backend.supportsIndexedMultiDraw) {
+      throw UnsupportedError('Meshlet culling needs Metal ICB support');
+    }
+    if (instanceCount > _maxGroups * 64 ||
+        clusterCount > _maxGroups ||
+        scene.candidates > 0xffffffff ||
+        indexCount > 0xffffffff) {
+      throw ArgumentError('Meshlet workload exceeds dispatch or draw limits');
+    }
+    _plan = _compile();
+    if (_plan.bufferSizes.any((size) => size > _device.maxBufferLength)) {
+      throw ArgumentError('Meshlet scratch allocation exceeds device limit');
+    }
+    _library =
+        _device.makeLibrary(
+          source:
+              '$_meshletSource\n${materialSource ?? _defaultMeshletMaterial}',
+        ) ??
+        (throw StateError('Cannot compile meshlet shaders'));
+    final transform = _function('animateScene');
+    _animateState = _compute(transform);
+    if (!direct) {
+      _resetState = _compute(_function('resetClusters'));
+      _compactState = _compute(_function('compactClusters'));
+    }
+    _depthState = _device.makeDepthStencilState(
+      descriptor: MTLDepthStencilDescriptor(
+        isDepthWriteEnabled: true,
+        depthCompareFunction: .greater,
+      ),
+    )!;
+    try {
+      _indices = _upload(scene.geometry.indices);
+      if (materialTextures.isNotEmpty) {
+        final encoder = _function(
+          'meshFragment',
+        ).makeArgumentEncoder(bufferIndex: 2);
+        final table = _Buffer(_device, .hostVisible, encoder.encodedLength);
+        _buffers.add(table);
+        _textures = table;
+        encoder.setArgumentBuffer(table.native, offset: 0);
+        for (final (i, texture) in materialTextures.indexed) {
+          encoder.setTexture((texture as _Texture).native, index: i);
+        }
+      }
+      _table = _MetalSceneTable(this, transform, [
+        scene.geometry.positions,
+        scene.instances,
+        scene.geometry.packBounds(),
+        scene.materials,
+        scene.attributes,
+      ]);
+    } catch (_) {
+      dispose();
+      rethrow;
+    }
+  }
+
+  final MetalBackend backend;
+  final int width,
+      height,
+      instanceCount,
+      clusterCount,
+      indexCount,
+      framesInFlight;
+  final bool direct;
+
+  /// Mirror the scene at y=0 and expose the result to the background shader.
+  final bool planarReflection;
+
+  /// Borrowed textures in fragment argument buffer 2. Texture 0 holds the reflection.
+  final List<Texture> materialTextures;
+  _Buffer? _textures;
+  static const frameBytes = 192;
+  MTLDevice get _device => backend._context.device;
+  final _buffers = <_Buffer>[];
+  final _frames = <_ClusterFrame>[];
+  late final _Buffer _indices;
+  late final _MetalSceneTable _table;
+  late final MTLLibrary _library;
+  late final MTLComputePipelineState _animateState, _resetState, _compactState;
+  late final MTLDepthStencilState _depthState;
+  final _pipelines = <(PixelFormat, bool, bool), MTLRenderPipelineState>{};
+  late final GraphResource _transforms, _visible, _draws;
+  late final RenderPlan<_ClusterFrame> _plan;
+  bool _disposed = false;
+
+  List<String> get passes => _plan.passes;
+  int get scratchBytesPerFrame => _plan.bufferSizes.fold(0, (a, b) => a + b);
+
+  _Buffer _upload(TypedData data) {
+    final buffer =
+        backend.context.createDeviceBufferWithCopy(ByteData.sublistView(data))
+            as _Buffer;
+    _buffers.add(buffer);
+    return buffer;
+  }
+
+  MTLFunction _function(String name) =>
+      _library.makeFunction(name: name) ?? (throw StateError('Missing $name'));
+  MTLComputePipelineState _compute(MTLFunction function) =>
+      _device.makeComputePipelineState(function: function) ??
+      (throw StateError('Cannot create meshlet compute pipeline'));
+
+  MTLRenderPipelineState _pipeline(PixelFormat format, bool sky, bool mirror) =>
+      _pipelines.putIfAbsent((format, sky, mirror), () {
+        final name = sky ? 'background' : 'mesh';
+        final desc = MTLRenderPipelineDescriptor(
+          vertexFunction: _function(
+            mirror && !sky ? 'mirrorVertex' : '${name}Vertex',
+          ),
+          fragmentFunction: _function(
+            mirror && sky ? 'mirrorFragment' : '${name}Fragment',
+          ),
+          supportIndirectCommandBuffers: !sky && !direct,
+          depthAttachmentPixelFormat: .depth32Float_stencil8,
+          stencilAttachmentPixelFormat: .depth32Float_stencil8,
+        );
+        desc.colorAttachments[0].pixelFormat = format.metal.$1;
+        return _device.makeRenderPipelineState(descriptor: desc) ??
+            (throw StateError('Cannot create $name pipeline for $format'));
+      });
+
+  RenderPlan<_ClusterFrame> _compile() {
+    final graph = RenderGraph<_ClusterFrame>();
+    final input = graph.resource('resident scene', imported: true);
+    final camera = graph.resource('camera', imported: true);
+    _transforms = graph.buffer('world transforms', instanceCount * 32);
+    _visible = graph.buffer(
+      'visible instance IDs',
+      instanceCount * clusterCount * 4,
+    );
+    _draws = graph.buffer(
+      'indexed arguments',
+      clusterCount * IndexedDrawList.stride,
+    );
+    final commands = graph.resource('indirect command buffer');
+    final color = graph.resource('color');
+    graph.pass(
+      'transform',
+      reads: [input, camera],
+      writes: [_transforms],
+      encode: _animate,
+    );
+    graph.pass(
+      'cull and compact',
+      reads: [camera, input, _transforms],
+      writes: [_visible, _draws],
+      encode: _compact,
+    );
+    graph.pass(
+      'encode ICB',
+      reads: [input, _draws],
+      writes: [commands],
+      encode: (frame) => frame.batch!.prepare(frame.commands),
+    );
+    final inputs = [
+      input,
+      camera,
+      _transforms,
+      if (!direct) ...[_visible, commands],
+    ];
+    final reflection = graph.resource('reflected color');
+    graph.pass(
+      'planar reflection',
+      reads: inputs,
+      writes: [reflection],
+      encode: (frame) => _render(frame, mirror: true),
+    );
+    graph.pass(
+      direct ? 'direct' : 'meshlets',
+      reads: [...inputs, if (planarReflection) reflection],
+      writes: [color],
+      encode: _render,
+    );
+    return graph.compile([color]);
+  }
+
+  MTLComputeCommandEncoder _begin(_ClusterFrame frame) {
+    final commands = frame.commands;
+    commands.endPass();
+    commands._hasWork = true;
+    final encoder = commands.cmd.makeComputeCommandEncoder()!;
+    _table.bindCompute(encoder);
+    encoder
+      ..setBuffer(frame.uniform.native, offset: 0, index: 1)
+      ..setBuffer(frame.buffer(_transforms).native, offset: 0, index: 2);
+    return encoder;
+  }
+
+  void _animate(_ClusterFrame frame) {
+    _begin(frame)
+      ..setComputePipelineState(_animateState)
+      ..dispatchThreadgroups(
+        MTLSizeMake((instanceCount + 63) ~/ 64, 1, 1),
+        threadsPerThreadgroup: MTLSizeMake(64, 1, 1),
+      )
+      ..endEncoding();
+  }
+
+  void _compact(_ClusterFrame frame) {
+    // A serial encoder orders count initialization before the atomic scatter.
+    _begin(frame)
+      ..setBuffer(frame.buffer(_draws).native, offset: 0, index: 3)
+      ..setBuffer(frame.buffer(_visible).native, offset: 0, index: 4)
+      ..setComputePipelineState(_resetState)
+      ..dispatchThreadgroups(
+        MTLSizeMake((clusterCount + 63) ~/ 64, 1, 1),
+        threadsPerThreadgroup: MTLSizeMake(64, 1, 1),
+      )
+      ..setComputePipelineState(_compactState)
+      ..dispatchThreadgroups(
+        MTLSizeMake((instanceCount + 63) ~/ 64, clusterCount, 1),
+        threadsPerThreadgroup: MTLSizeMake(64, 1, 1),
+      )
+      ..endEncoding();
+  }
+
+  void _render(_ClusterFrame frame, {bool mirror = false}) {
+    final color = mirror ? frame.reflection! : frame.color;
+    final sky = _pipeline(color.format, true, mirror),
+        mesh = _pipeline(color.format, false, mirror);
+    final pass =
+        frame.commands.createRenderPass(
+              RenderTarget.singleColor(
+                ColorAttachment(texture: color, loadAction: .dontCare),
+                depthStencilAttachment: DepthStencilAttachment(
+                  texture: frame.depth,
+                  depthClearValue: 0,
+                  depthStoreAction: .dontCare,
+                  stencilStoreAction: .dontCare,
+                ),
+              ),
+            )
+            as _Pass;
+    final encoder = pass.encoder;
+    if (_textures case final table?) {
+      encoder.setFragmentBuffer(table.native, offset: 0, index: 2);
+      for (final texture in materialTextures) {
+        encoder.useResourceWithStages(
+          (texture as _Texture).native,
+          usage: .read,
+          stages: .fragment,
+        );
+      }
+    }
+    if (!mirror && planarReflection) {
+      encoder.setFragmentTexture(
+        (frame.reflection! as _Texture).native,
+        index: 0,
+      );
+    }
+    encoder
+      ..setRenderPipelineState(sky)
+      ..setFragmentBuffer(frame.uniform.native, offset: 0, index: 1)
+      ..drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+      ..setRenderPipelineState(mesh)
+      ..setDepthStencilState(_depthState)
+      ..setVertexBuffer(frame.uniform.native, offset: 0, index: 1)
+      ..setVertexBuffer(frame.buffer(_transforms).native, offset: 0, index: 2)
+      ..setVertexBuffer(
+        direct ? _indices.native : frame.buffer(_visible).native,
+        offset: 0,
+        index: 3,
+      );
+    _table.bindVertex(encoder);
+    if (direct) {
+      encoder.drawIndexedPrimitivesWithInstanceCount(
+        type: .triangle,
+        indexCount: indexCount,
+        indexType: .uint32,
+        indexBuffer: _indices.native,
+        indexBufferOffset: 0,
+        instanceCount: instanceCount,
+      );
+    } else {
+      frame.batch!._execute(pass, bindPipeline: false);
+    }
+  }
+
+  /// Optional inspection reads compacted IDs only after GPU completion.
+  /// It is disabled in normal windowed and benchmark frames.
+  Future<void> draw(
+    Texture color,
+    MeshletCamera camera, {
+    void Function(List<Uint32List>)? inspect,
+  }) async {
+    if (_disposed) throw StateError('Disposed meshlet renderer');
+    if (color is! _Texture ||
+        color.context != backend._context ||
+        !color.enableRenderTargetUsage ||
+        color.memoryless ||
+        !color.isValid ||
+        color.width != width ||
+        color.height != height ||
+        color.sampleCount != 1) {
+      throw ArgumentError(
+        'Expected a live single-sample color target of the configured size',
+      );
+    }
+    if (direct && inspect != null) {
+      throw ArgumentError('Direct mode has no compacted list');
+    }
+    var frame = _frames.where((s) => !s.busy).firstOrNull;
+    if (frame == null) {
+      if (_frames.length == framesInFlight) {
+        throw StateError('Wait for a meshlet frame to complete');
+      }
+      frame = _ClusterFrame(this);
+      _frames.add(frame);
+    }
+    frame.busy = true;
+    try {
+      camera._write(frame.data, this);
+      frame.uniform.overwrite(ByteData.sublistView(frame.data));
+      final commands = _Commands(backend._context);
+      frame.commands = commands;
+      frame.color = color;
+      _plan.encode(frame);
+      final done = Completer<CompletionStatus>();
+      commands.submit(completionCallback: done.complete);
+      if (await done.future != CompletionStatus.successful) {
+        throw StateError('Meshlet frame failed');
+      }
+      if (inspect != null) inspect(frame.inspect());
+    } finally {
+      frame.busy = false;
+    }
+  }
+
+  void dispose() {
+    if (_disposed) return;
+    if (_frames.any((s) => s.busy)) {
+      throw StateError('Drain meshlet frames before disposal');
+    }
+    _disposed = true;
+    for (final frame in _frames) {
+      frame.dispose();
+    }
+    for (final buffer in _buffers) {
+      backend.host.releaseBuffer(buffer);
+    }
+    _frames.clear();
+    _buffers.clear();
+    _pipelines.clear();
+  }
+}
+
+// The argument buffer stores GPU addresses. Keep all referenced allocations
+// alive and explicitly declare their residency on each consuming encoder.
+final class _MetalSceneTable {
+  _MetalSceneTable(
+    MetalMeshletRenderer renderer,
+    MTLFunction function,
+    List<TypedData> values,
+  ) {
+    final encoder = function.makeArgumentEncoder(bufferIndex: 0);
+    table = _Buffer(renderer._device, .hostVisible, encoder.encodedLength);
+    renderer._buffers.add(table);
+    encoder.setArgumentBuffer(table.native, offset: 0);
+    for (final (id, value) in values.indexed) {
+      final buffer = renderer._upload(value);
+      entries.add(buffer);
+      encoder.setBuffer(buffer.native, offset: 0, index: id);
+    }
+  }
+  late final _Buffer table;
+  final entries = <_Buffer>[];
+  void bindCompute(MTLComputeCommandEncoder encoder) {
+    encoder.setBuffer(table.native, offset: 0, index: 0);
+    for (final buffer in entries) {
+      encoder.useResource(buffer.native, usage: .read);
+    }
+  }
+
+  void bindVertex(MTLRenderCommandEncoder encoder) {
+    encoder.setVertexBuffer(table.native, offset: 0, index: 0);
+    for (final buffer in entries) {
+      encoder.useResourceWithStages(
+        buffer.native,
+        usage: .read,
+        stages: .vertex,
+      );
+    }
+  }
+}
+
+final class _ClusterFrame {
+  _ClusterFrame(this.renderer) {
+    final context = renderer.backend.context;
+    if (renderer.planarReflection) {
+      reflection = context.createTexture(
+        .devicePrivate,
+        renderer.width,
+        renderer.height,
+      );
+    }
+    depth = context.createTexture(
+      .deviceTransient,
+      renderer.width,
+      renderer.height,
+      format: .d32FloatS8UInt,
+      enableShaderReadUsage: false,
+    );
+    uniform =
+        context.createDeviceBuffer(
+              .hostVisible,
+              MetalMeshletRenderer.frameBytes,
+            )
+            as _Buffer;
+    for (final bytes in renderer._plan.bufferSizes) {
+      scratch.add(context.createDeviceBuffer(.devicePrivate, bytes) as _Buffer);
+    }
+    if (!renderer.direct) {
+      BufferView view(_Buffer b) =>
+          BufferView(b, offsetInBytes: 0, lengthInBytes: b.sizeInBytes);
+      batch =
+          renderer.backend.createIndexedMultiDraw(
+                IndexedDrawList(
+                  indices: view(renderer._indices),
+                  arguments: view(buffer(renderer._draws)),
+                ),
+              )
+              as _MultiDraw;
+    }
+  }
+  final MetalMeshletRenderer renderer;
+  bool busy = false;
+  late final Texture depth;
+  Texture? reflection;
+  late final _Buffer uniform;
+  final data = Float32List(MetalMeshletRenderer.frameBytes ~/ 4);
+  final scratch = <_Buffer>[];
+  _MultiDraw? batch;
+  late _Commands commands;
+  late Texture color;
+  _Buffer buffer(GraphResource handle) => scratch[renderer._plan.slot(handle)];
+
+  List<Uint32List> inspect() {
+    final words = Uint32List.sublistView(buffer(renderer._draws)._map());
+    final ids = Uint32List.sublistView(buffer(renderer._visible)._map());
+    return [
+      for (var i = 0; i < renderer.clusterCount; i++)
+        ids.sublist(
+          i * renderer.instanceCount,
+          i * renderer.instanceCount + words[i * 5 + 1],
+        ),
+    ];
+  }
+
+  void dispose() {
+    final host = renderer.backend.host;
+    batch?.dispose();
+    host.releaseTexture(depth);
+    if (reflection case final texture?) host.releaseTexture(texture);
+    host.releaseBuffer(uniform);
+    scratch.forEach(host.releaseBuffer);
+  }
+}

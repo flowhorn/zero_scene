@@ -11,6 +11,7 @@ import 'package:stress_scenes/orrery.dart';
 import 'package:stress_scenes/instanced_city.dart';
 
 import 'field.dart';
+import 'meshlet_city.dart';
 
 const width = 1152, height = 768;
 
@@ -39,6 +40,10 @@ Future<void> _render(List<String> args) async {
     engine: Directory.fromUri(engine),
   );
   print('Metal: ${backend.deviceName}');
+  if (args.contains('--meshlets') || args.contains('--waterfront')) {
+    await gpu.initializeGpuBackend();
+    return _meshlets(backend, args);
+  }
   final city = args.contains('--city');
   final gpuDriven = city || args.contains('--gpu-driven');
   final instanced = city && args.contains('--instanced');
@@ -138,5 +143,95 @@ Future<void> _render(List<String> args) async {
     field?.dispose();
     model?.scene.dispose();
     towers?.scene.dispose();
+  }
+}
+
+Future<void> _meshlets(MetalBackend backend, List<String> args) async {
+  const width = 1600, height = 900;
+  final whole = args.contains('--objects');
+  if (whole && args.contains('--direct')) {
+    throw ArgumentError('Choose either --objects or --direct');
+  }
+  final city = await Manhattan.load(backend);
+  final scene = city.district(whole: whole, stress: args.contains('--stress'));
+  final renderer = MetalMeshletRenderer(
+    backend,
+    scene,
+    width: width,
+    height: height,
+    direct: args.contains('--direct'),
+    materialSource: cityMaterial,
+    planarReflection: true,
+    materialTextures: city.textures,
+  );
+  print('${scene.count} building parts, ${scene.candidates} meshlet instances');
+  print(renderer.passes.join(' → '));
+  try {
+    if (args.contains('--headless')) {
+      final color = backend.context.createTexture(
+        .devicePrivate,
+        width,
+        height,
+      );
+      try {
+        await renderer.draw(
+          color,
+          flight(
+            width,
+            height,
+            double.parse(
+              args
+                      .where((a) => a.startsWith('--time='))
+                      .firstOrNull
+                      ?.split('=')
+                      .last ??
+                  '0',
+            ),
+          ),
+          inspect: renderer.direct
+              ? null
+              : (ids) {
+                  final count = ids.fold<int>(0, (n, list) => n + list.length);
+                  print(
+                    '$count / ${scene.candidates} meshlet instances visible',
+                  );
+                },
+        );
+        final bytes = await backend.readTextureAsync(color);
+        final image = img.Image.fromBytes(
+          width: width,
+          height: height,
+          bytes: bytes.buffer,
+          numChannels: 4,
+        );
+        final output = File(
+          '.dart_tool/meshlets${renderer.direct
+              ? '-direct'
+              : whole
+              ? '-objects'
+              : ''}.png',
+        );
+        await output.writeAsBytes(img.encodePng(image));
+        print('Rendered ${output.path}');
+      } finally {
+        backend.host.releaseTexture(color);
+      }
+    } else {
+      final limit = args.where((a) => a.startsWith('--frames=')).firstOrNull;
+      await runMetalWindow(
+        backend: backend,
+        title: 'Hudson  ·  New York Waterfront',
+        width: width,
+        height: height,
+        frameLimit: limit == null ? null : int.parse(limit.split('=').last),
+        draw: (color, elapsed) => renderer.draw(
+          color,
+          flight(width, height, elapsed.inMicroseconds / 1e6),
+        ),
+      );
+    }
+  } finally {
+    renderer.dispose();
+    city.dispose();
   }
 }

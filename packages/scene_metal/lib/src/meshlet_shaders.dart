@@ -1,0 +1,143 @@
+part of '../scene_metal.dart';
+
+// Buffer layouts match MeshletScene, packBounds and the 192-byte frame uniform.
+// IDs refer to MTLArgumentEncoder fields, not individual vertex buffer slots.
+const _meshletSource = r'''
+#include <metal_stdlib>
+using namespace metal;
+struct Cluster { packed_float3 center; uint start; packed_float3 extent; uint count; };
+struct Instance { float4 origin; float4 parameters; };
+struct Transform { float4 origin; float4 rotationHeightMaterial; };
+struct SceneTable {
+  device const packed_float3 *positions [[id(0)]];
+  device const Instance *instances [[id(1)]];
+  device const Cluster *clusters [[id(2)]];
+  device const float4 *materials [[id(3)]];
+  device const float4 *attributes [[id(4)]];
+};
+struct Frame {
+  float4x4 vp;
+  float4 planes[6];
+  float4 eyeTime;
+  uint count, clusters, flags;
+  float aspect;
+};
+struct Draw { uint indices; atomic_uint instances; uint start; int base; uint first; };
+
+kernel void animateScene(constant SceneTable& scene [[buffer(0)]],
+    constant Frame& frame [[buffer(1)]], device Transform *out [[buffer(2)]],
+    uint i [[thread_position_in_grid]]) {
+  if(i>=frame.count) return;
+  Instance item=scene.instances[i];
+  float4 p=item.parameters;
+  float height=p.x*(1.0f+p.w*sin(frame.eyeTime.w*1.6f+float(i%137)*0.73f));
+  out[i]={item.origin,float4(cos(p.y),sin(p.y),height,p.z)};
+}
+kernel void resetClusters(constant SceneTable& scene [[buffer(0)]],
+    constant Frame& frame [[buffer(1)]], device Draw *args [[buffer(3)]],
+    uint i [[thread_position_in_grid]]) {
+  if(i>=frame.clusters) return;
+  args[i].indices=scene.clusters[i].count;
+  atomic_store_explicit(&args[i].instances,0,memory_order_relaxed);
+  args[i].start=scene.clusters[i].start;
+  args[i].base=0;
+  args[i].first=i*frame.count;
+}
+
+float3 worldPosition(float3 p,Transform t){
+  float4 r=t.rotationHeightMaterial;
+  return t.origin.xyz+float3((p.x*r.x-p.z*r.y)*t.origin.w,p.y*r.z,(p.x*r.y+p.z*r.x)*t.origin.w);
+}
+
+kernel void compactClusters(constant SceneTable& scene [[buffer(0)]],
+    constant Frame& frame [[buffer(1)]],device const Transform *transforms [[buffer(2)]],
+    device Draw *args [[buffer(3)]],device uint *visible [[buffer(4)]],
+    uint2 gid [[thread_position_in_grid]]) {
+  uint i=gid.x, group=gid.y;
+  bool keep=i<frame.count;
+  if(keep){
+    Transform t=transforms[i];
+    Cluster cluster=scene.clusters[group];
+    float3 c=worldPosition(float3(cluster.center),t);
+    float3 e=float3(cluster.extent);
+    float4 r=t.rotationHeightMaterial;
+    float3 ax=float3(r.x,0,r.y)*(t.origin.w*e.x);
+    float3 az=float3(-r.y,0,r.x)*(t.origin.w*e.z);
+    bool reflected=(frame.flags&2u)!=0;
+    for(uint k=0;k<6;k++){
+      float4 plane=frame.planes[k];
+      float radius=abs(dot(plane.xyz,ax))+abs(plane.y)*r.z*e.y+abs(dot(plane.xyz,az));
+      float distance=dot(plane,float4(c,1))+radius;
+      keep=keep && distance>=-0.0001f;
+      reflected=reflected && distance-2*plane.y*c.y>=-0.0001f;
+      if(!keep && !reflected)break;
+    }
+    keep=keep||reflected;
+  }
+  // One allocation per SIMD group, including the partially populated tail.
+  uint n=simd_sum(uint(keep)),rank=simd_prefix_exclusive_sum(uint(keep));
+  uint offset=0;
+  if(n && simd_is_first()) offset=atomic_fetch_add_explicit(&args[group].instances,n,memory_order_relaxed);
+  offset=simd_broadcast_first(offset);
+  if(keep)visible[group*frame.count+offset+rank]=i;
+}
+
+struct Surface {
+  float4 clip [[position]];
+  float3 world;
+  float3 local;
+  float4 tint [[flat]];
+  uint id [[flat]];
+  float3 normal [[flat]];
+  float2 uv;
+  float mirror [[flat]];
+};
+
+struct Shape {float3 p;float3 normal;float2 uv;};
+// Custom deformations must remain inside each source cluster's bounds.
+Shape shapeVertex(float3 p,Transform t,float4 attributes,uint vertexId);
+Surface projectVertex(constant SceneTable& scene, constant Frame& frame, device const Transform *transforms,
+    device const uint *visible, uint vertexId, uint instanceId){
+  uint i=(frame.flags&1u)?instanceId:visible[instanceId];
+  Transform t=transforms[i];
+  float3 p=float3(scene.positions[vertexId]);
+  Shape shape=shapeVertex(p,t,scene.attributes[i],vertexId);
+  float3 world=worldPosition(shape.p,t);
+  return {frame.vp*float4(world,1),world,shape.p,scene.materials[uint(t.rotationHeightMaterial.w)],i,shape.normal,shape.uv,1.0};
+}
+vertex Surface meshVertex(constant SceneTable& scene [[buffer(0)]],
+    constant Frame& frame [[buffer(1)]], device const Transform *transforms [[buffer(2)]],
+    device const uint *visible [[buffer(3)]], uint vertexId [[vertex_id]], uint instanceId [[instance_id]]){
+  return projectVertex(scene,frame,transforms,visible,vertexId,instanceId);
+}
+vertex Surface mirrorVertex(constant SceneTable& scene [[buffer(0)]],
+    constant Frame& frame [[buffer(1)]], device const Transform *transforms [[buffer(2)]],
+    device const uint *visible [[buffer(3)]], uint vertexId [[vertex_id]], uint instanceId [[instance_id]]){
+  Surface s=projectVertex(scene,frame,transforms,visible,vertexId,instanceId);
+  s.clip=frame.vp*float4(s.world*float3(1,-1,1),1);
+  s.mirror=-1;
+  return s;
+}
+struct Background {float4 clip [[position]];float2 uv;};
+vertex Background backgroundVertex(uint i [[vertex_id]]){
+  float2 uv=float2((i<<1)&2,i&2);
+  return {float4(uv*2-1,1,1),uv};
+}
+''';
+
+const _defaultMeshletMaterial = r'''
+Shape shapeVertex(float3 p,Transform t,float4 attributes,uint vertexId){
+  return {p,float3(0),float2(0)};
+}
+fragment float4 mirrorFragment(Background in [[stage_in]]){
+  return float4(0.025,0.04,0.075,1);
+}
+fragment float4 backgroundFragment(Background in [[stage_in]],constant Frame& frame [[buffer(1)]]){
+  return float4(0.025,0.04,0.075,1);
+}
+fragment float4 meshFragment(Surface in [[stage_in]],constant Frame& frame [[buffer(1)]]){
+  float3 normal=normalize(cross(dfdx(in.world),dfdy(in.world)));
+  float light=0.25+0.75*abs(dot(normal,normalize(float3(0.5,1,0.3))));
+  return float4(in.tint.rgb*light,1);
+}
+''';

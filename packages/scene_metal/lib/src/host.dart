@@ -124,7 +124,7 @@ final class _Images extends GpuHost {
     textureToImage: false,
     imageToTexture: false,
     presentAsImage: true,
-    compute: false,
+    compute: true,
   );
   @override
   HostImage textureToImage(Texture texture) => _image(texture as _Texture);

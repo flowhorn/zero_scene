@@ -127,7 +127,10 @@ final class _MultiDraw extends GpuIndexedMultiDraw {
 
   @override
   void execute(RenderPass pass) {
-    final render = pass as _Pass;
+    _execute(pass as _Pass, bindPipeline: true);
+  }
+
+  void _execute(_Pass render, {required bool bindPipeline}) {
     final r = resources;
     if (!_ready || render.context != context) {
       throw StateError('Prepare on the render queue first');
@@ -136,7 +139,7 @@ final class _MultiDraw extends GpuIndexedMultiDraw {
       throw UnsupportedError('Only indexed triangle lists are supported');
     }
     final indices = _view(list.indices, alignment: 4);
-    render._prepare(indirectCommands: true);
+    if (bindPipeline) render._prepare(indirectCommands: true);
     render.encoder
       ..useResource(indices, usage: .read)
       ..executeCommandsInBufferWithOffset(
