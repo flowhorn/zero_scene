@@ -37,9 +37,18 @@ final class StrandGrid {
 
   /// Random access without allocating a root buffer. A renderer can evaluate
   /// the same cell and 24-bit jitter from the instance index on the GPU.
-  ({int seed, double x, double z}) rootAt(int index) {
+  /// [layer] selects a new seed range for the same cells on a layered groom.
+  ({int seed, double x, double z}) rootAt(int index, {int layer = 0}) {
     RangeError.checkValidIndex(index, this, 'index', count);
-    final seed = firstSeed + index;
+    if (layer != 0) {
+      RangeError.checkValueInInterval(
+        layer,
+        0,
+        (0x100000000 - firstSeed) ~/ count - 1,
+        'layer',
+      );
+    }
+    final seed = firstSeed + layer * count + index;
     return (
       seed: seed,
       x: x + (index % columns + _random(seed * 7 + 1)) * cellWidth,

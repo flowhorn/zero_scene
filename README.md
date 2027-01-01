@@ -57,7 +57,8 @@ This experiment started in [flutter_scene#790](https://github.com/bdero/flutter_
 - [third_party/flutter_scene](third_party/flutter_scene) pins upstream master at [246f7207](https://github.com/bdero/flutter_scene/commit/246f72079d7b437295581b0d3c41349d4f92ce38) using a Git submodule.
 - [zero_scene_gpu](packages/zero_scene_gpu) imports the pinned internal GPU interfaces and supplies the experimental indexed draw helpers. These interfaces may change between upstream revisions.
 - [zero_scene_renderer](packages/zero_scene_renderer) schedules render passes and partitions indexed geometry into meshlets in plain Dart.
-- [scene_groom](packages/scene_groom) describes procedural roots and tapered strands in pure Dart. The [park](examples/macos_standalone/PARK.md) uses it for the meadow.
+- [scene_groom](packages/scene_groom) describes procedural roots and tapered strands in pure Dart. The [park](examples/macos_standalone/PARK.md) uses it for the meadow and puppy.
+- [scene_formats_groom](packages/scene_formats_groom) reads and writes procedural surface groom recipes. It is an optional dependency for apps that load coat assets.
 - [scene_metal](packages/scene_metal/README.md) includes the [Metal bindings](packages/scene_metal/lib/src/metal), backend, native command encoder, macOS host and packaged shaders.
 - [Bootstrap](tool/bootstrap.dart) extracts the pinned `scene3d` into an ignored directory under `packages/` and applies [the renderer patch](patches/scene3d.patch). Both benchmark hosts use this copy. The patch carries GPU instance culling, indirect draws, LOD and Hi-Z from the experiment. The depth sampling path is enabled only on this Metal backend.
 

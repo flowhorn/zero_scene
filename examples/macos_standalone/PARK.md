@@ -4,7 +4,8 @@ Run these commands from `examples/macos_standalone` after the [usual setup](READ
 
 ```sh
 dart run bin/main.dart --park --stats
-dart run bin/main.dart --park --headless --time=0
+dart run bin/main.dart --park --headless --time=14.2
+dart run bin/main.dart --park --no-puppy
 ```
 
 The camera glides just above the grass for 40 seconds, then repeats. Use
@@ -16,6 +17,34 @@ The optional `--stats` overlay measures drawable presentation intervals
 and counts resident city tiles. GPU time sums the skyline and foreground
 command buffers. A headless still has no display cadence, so the overlay
 shows dashes. Omit `--stats` for a clean view.
+
+## Puppy
+
+The puppy follows a 40-second route with three pauses. Try `--time=14.2`
+for a close view of the head tilt or `--time=6.7` for the running gait.
+Use `--no-puppy` to skip the puppy shaders, paw interaction and shadow.
+
+[The route](bin/park_puppy.dart) uses cubic interpolation. Each paw has
+a sequence of world-space landing points along the path. It holds a
+point during stance and swings to the next one on recovery. The shoulders
+and hips rock out of phase. The puppy leans into turns, bows, bounds over
+the grass and lowers its nose to sniff. The grass bends and darkens near
+the dog.
+
+The [coat recipe](assets/puppy.groom.json) loads through the optional
+[scene_formats_groom](../../packages/scene_formats_groom) codec. Its
+[scene_groom](../../packages/scene_groom) profile covers 23 named surfaces
+with 36 layers of 2,304 roots each. Edit the region lengths, loft, clump
+strength, guard hair fraction, sheen or transmission and restart the demo
+to rebuild the shader. The grass keeps its existing in-memory profiles.
+With `--no-puppy` the renderer skips the coat asset and all puppy draws.
+
+The [park adapter](bin/park_puppy.dart) resolves surface names to patch
+indices. The [puppy shader](assets/puppy.metal) maps the grid to longitude
+and sine latitude. The skin and coat share each patch's animated pose.
+The shader combs the hairs in local space, darkens roots and uses the
+curved fibre tangent for highlights. A separate set of 24 whiskers follows
+the muzzle. The park owns the surface geometry, comb directions and gait.
 
 ## How the scene works
 

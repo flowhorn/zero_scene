@@ -36,8 +36,20 @@ specializes the Metal shader at layer creation. The GPU evaluates the same
 profile from vertex and instance IDs. The park owns its wind, lighting,
 height distribution and choice of near and far fields.
 
-The current root source is a flat grid. Mesh attachment, authored guides,
-fur simulation and a Flutter GPU renderer remain future work.
+## Surface grooms
+
+A `SurfaceGroom` pairs a shared `StrandSet` with ordered `GroomRegion` entries.
+A region names an animated surface and assigns it one or more root layers,
+a rest length, loft, clump strength, guard hair fraction, sheen and transmission.
+`groom.rootAt(index)` resolves the region, seed and jittered domain coordinates.
+The calling app maps these coordinates onto a surface and supplies the
+comb direction. The [park puppy](../../examples/macos_standalone/PARK.md)
+uses longitude and sine latitude on moving patches.
+
+Apps can build these objects directly or use the optional
+[scene_formats_groom](../scene_formats_groom) reader and writer.
+Triangle attachments, authored guides, fur simulation and a Flutter GPU
+renderer remain future work.
 
 Run `dart pub get` and `dart test` here to check the strand math. Use
 `dart test -p node` to check the seed sequence on JavaScript as well.

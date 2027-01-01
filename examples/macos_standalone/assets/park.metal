@@ -3,13 +3,14 @@ using namespace metal;
 
 // Positions are relative to the lawn centre. Alpha stores a signed circle of
 // confusion until the final pass (0 = near, .5 = sharp, 1 = distant).
-struct View { float4x4 vp; float4 eyeTime; };
+struct View { float4x4 vp; float4 eyeTime; float4 dog; float4 gait; float4 gesture; float4 paw[4]; };
 struct Screen { float4 clip [[position]]; float2 uv; };
 struct Sprig { float4 clip [[position]]; float3 color [[centroid_perspective]]; float2 acrossHeight [[centroid_perspective]]; float gloss [[flat]]; };
 constexpr sampler linearEdge(filter::linear, address::clamp_to_edge);
 // Gloss is nonnegative for grass. Other strips use it as a material tag.
 constant float woodMaterial = -2.;
 constant float leafMaterial = -3.;
+constant float puppyMaterial = -4.;
 constant float tau = 6.28318530718;
 
 vertex Screen fullscreen(uint i [[vertex_id]]) {
@@ -75,6 +76,18 @@ Sprig blade(uint v, uint i, constant View& view, StrandField field) {
   float2 axis = direction(a);
   float2 bend = axis*(.18+.45*hue)+breeze(p,t)+.12*direction(6*p.x+3*p.y);
   float2 across = float2(-axis.y,axis.x);
+#ifdef PARK_PUPPY
+  // Press the nearest blades away from the paws. Elongate the moving
+  // shadow along the spine and offset it away from the afternoon sun.
+  float2 offset = p-view.dog.xy;
+  float2 forward = float2(sin(view.dog.z),cos(view.dog.z));
+  float2 right = float2(forward.y,-forward.x);
+  float2 local = float2(dot(offset,right),dot(offset,forward));
+  float2 contact = float2(local.x,local.y-clamp(local.y,-.17,.19));
+  float weight = 1.-smoothstep(.06,.206,length(contact));
+  bend += weight * (right*contact.x+forward*contact.y)*4.;
+  h *= 1.-.56*weight*(1.-view.gait.w);
+#endif
   float width = field.radius*(.7+.6*rand01(seed*7+6));
   float2 xz = p + h*fraction*(fraction*bend+field.lean*axis)
                + side*width*(1.-field.taper*pow(fraction,field.taperPower))*across;
@@ -92,6 +105,14 @@ Sprig blade(uint v, uint i, constant View& view, StrandField field) {
   color *= .24+.94*pow(fraction,.78);
   color += float3(.16,.109,.032)*light*fraction*fraction;
   color += float3(.026,.06,.044)*(1.-fraction);
+#ifdef PARK_PUPPY
+  float2 shadeOffset = offset+float2(.116,.043);
+  float2 shade = float2(dot(shadeOffset,right),dot(shadeOffset,forward)) / float2(.262,.405);
+  float shadow = .45*(1.-smoothstep(.17,1.35,length(shade))) + .29*weight;
+  shadow *= 1.-.35*view.gait.w;
+  color *= 1.-shadow*float3(1.,.86,.58);
+  sheen *= 1.-shadow;
+#endif
   return {clip,color,float2(side,fraction),sheen};
 }
 
@@ -194,6 +215,7 @@ fragment float4 shade(Sprig in [[stage_in]]) {
     blur = mix(.5,blur,.43);
   }
   if(in.gloss == leafMaterial) blur = mix(.5,blur,.61);
+  if(in.gloss == puppyMaterial) blur = mix(.5,blur,.48);
   return float4(c,blur);
 }
 

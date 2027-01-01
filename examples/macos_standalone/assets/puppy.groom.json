@@ -1,0 +1,38 @@
+{
+  "format": "scene.groom",
+  "version": 1,
+  "grid": {
+    "columns": 64, "rows": 36, "firstSeed": 620000,
+    "x": 0, "z": -1, "width": 6.283185307179586, "depth": 2
+  },
+  "profile": {
+    "segments": 2, "rootRadius": 0.00121, "tipRatio": 0.038,
+    "taperPower": 1.55, "lean": 0.17, "shortening": 0.21,
+    "colorA": [0.675, 0.379, 0.16], "colorB": [0.996, 0.798, 0.523]
+  },
+  "regions": [
+    {"surface": "back", "layers": 5, "length": 0.022, "loft": 0.46, "clump": 0.53, "guardFraction": 0.094, "sheen": 0.54, "transmission": 0.24},
+    {"surface": "ruff", "layers": 3, "length": 0.031, "loft": 0.58, "clump": 0.67, "guardFraction": 0.092, "sheen": 0.48, "transmission": 0.41},
+    {"surface": "haunch", "layers": 2, "length": 0.021, "loft": 0.52, "clump": 0.52, "guardFraction": 0.08, "sheen": 0.51, "transmission": 0.23},
+    {"surface": "head", "layers": 4, "length": 0.014, "loft": 0.39, "clump": 0.39, "guardFraction": 0.071, "sheen": 0.42, "transmission": 0.29},
+    {"surface": "leftEar", "layers": 2, "length": 0.029, "loft": 0.36, "clump": 0.83, "guardFraction": 0.09, "sheen": 0.69, "transmission": 0.32},
+    {"surface": "rightEar", "layers": 2, "length": 0.029, "loft": 0.36, "clump": 0.83, "guardFraction": 0.09, "sheen": 0.69, "transmission": 0.32},
+    {"surface": "leftMuzzle", "layers": 1, "length": 0.004, "loft": 0.36, "clump": 0.18, "guardFraction": 0.012, "sheen": 0.23, "transmission": 0.18},
+    {"surface": "rightMuzzle", "layers": 1, "length": 0.004, "loft": 0.36, "clump": 0.18, "guardFraction": 0.012, "sheen": 0.23, "transmission": 0.18},
+    {"surface": "chin", "layers": 1, "length": 0.007, "loft": 0.41, "clump": 0.26, "guardFraction": 0.041, "sheen": 0.32, "transmission": 0.21},
+    {"surface": "tail", "layers": 2, "length": 0.035, "loft": 0.68, "clump": 0.78, "guardFraction": 0.13, "sheen": 0.61, "transmission": 0.58},
+    {"surface": "leftFrontUpper", "layers": 1, "length": 0.016, "loft": 0.43, "clump": 0.52, "guardFraction": 0.062, "sheen": 0.5, "transmission": 0.3},
+    {"surface": "leftFrontLower", "layers": 1, "length": 0.009, "loft": 0.42, "clump": 0.32, "guardFraction": 0.034, "sheen": 0.42, "transmission": 0.21},
+    {"surface": "leftFrontPaw", "layers": 1, "length": 0.006, "loft": 0.42, "clump": 0.31, "guardFraction": 0.03, "sheen": 0.37, "transmission": 0.22},
+    {"surface": "rightFrontUpper", "layers": 1, "length": 0.016, "loft": 0.43, "clump": 0.52, "guardFraction": 0.062, "sheen": 0.5, "transmission": 0.3},
+    {"surface": "rightFrontLower", "layers": 1, "length": 0.009, "loft": 0.42, "clump": 0.32, "guardFraction": 0.034, "sheen": 0.42, "transmission": 0.21},
+    {"surface": "rightFrontPaw", "layers": 1, "length": 0.006, "loft": 0.42, "clump": 0.31, "guardFraction": 0.03, "sheen": 0.37, "transmission": 0.22},
+    {"surface": "leftHindUpper", "layers": 1, "length": 0.016, "loft": 0.43, "clump": 0.52, "guardFraction": 0.062, "sheen": 0.5, "transmission": 0.3},
+    {"surface": "leftHindLower", "layers": 1, "length": 0.009, "loft": 0.42, "clump": 0.32, "guardFraction": 0.034, "sheen": 0.42, "transmission": 0.21},
+    {"surface": "leftHindPaw", "layers": 1, "length": 0.006, "loft": 0.42, "clump": 0.31, "guardFraction": 0.03, "sheen": 0.37, "transmission": 0.22},
+    {"surface": "rightHindUpper", "layers": 1, "length": 0.016, "loft": 0.43, "clump": 0.52, "guardFraction": 0.062, "sheen": 0.5, "transmission": 0.3},
+    {"surface": "rightHindLower", "layers": 1, "length": 0.009, "loft": 0.42, "clump": 0.32, "guardFraction": 0.034, "sheen": 0.42, "transmission": 0.21},
+    {"surface": "rightHindPaw", "layers": 1, "length": 0.006, "loft": 0.42, "clump": 0.31, "guardFraction": 0.03, "sheen": 0.37, "transmission": 0.22},
+    {"surface": "bridge", "layers": 1, "length": 0.004, "loft": 0.32, "clump": 0.15, "guardFraction": 0.02, "sheen": 0.28, "transmission": 0.16}
+  ]
+}

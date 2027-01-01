@@ -42,18 +42,22 @@ final parkGrassShader = parkGrass.entries
     .map((entry) => _grassShader(entry.key, entry.value))
     .join();
 
-String _grassShader(String entry, StrandSet set) {
+String _grassShader(String entry, StrandSet set) =>
+    '''
+vertex Sprig $entry(uint v [[vertex_id]], uint i [[instance_id]], constant View& view [[buffer(0)]]) {
+  const StrandField field = ${strandField(set)};
+  return blade(v, i, view, field);
+}
+''';
+
+/// Constant Metal initializer shared by ground and surface grooms.
+String strandField(StrandSet set) {
   final grid = set.roots;
   String rgb(StrandColor c) => 'float3(${c.$1},${c.$2},${c.$3})';
-  return '''
-vertex Sprig $entry(uint v [[vertex_id]], uint i [[instance_id]], constant View& view [[buffer(0)]]) {
-  const StrandField field = {
+  return '''{
     ${grid.columns}u, ${grid.firstSeed}u,
     float2(${grid.x},${grid.z}), float2(${grid.cellWidth},${grid.cellDepth}),
     ${1 / set.segments}, ${set.rootRadius}, ${1 - set.tipRatio}, ${set.taperPower},
     ${set.lean}, ${set.shortening}, ${rgb(set.colorA)}, ${rgb(set.colorB)}
-  };
-  return blade(v, i, view, field);
-}
-''';
+  }''';
 }

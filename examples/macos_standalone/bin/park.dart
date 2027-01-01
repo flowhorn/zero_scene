@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:image/image.dart' as img;
+import 'package:scene_formats_groom/groom.dart';
 import 'package:scene_metal/scene_metal.dart';
 import 'package:vector_math/vector_math.dart';
 import 'package:zero_scene_gpu/gpu_backend.dart' as gpu;
@@ -11,12 +12,16 @@ import 'package:zero_scene_gpu/gpu_backend.dart' as gpu;
 import 'downtown.dart';
 import 'downtown_stats.dart';
 import 'park_grass.dart';
+import 'park_puppy.dart';
 
 // An illustrative riverside lawn opposite Lower Manhattan, above the waves.
 // Use a local frame for the grass so its millimetre-wide tips stay stable.
 final _lawn = Vector3(320, 4.2, 1320);
 
-({MeshletCamera city, Float32List lawn}) parkCamera(double seconds) {
+({MeshletCamera city, Float32List lawn}) parkCamera(
+  double seconds, {
+  bool puppy = true,
+}) {
   final a = 2 * math.pi * (seconds % flightSeconds) / flightSeconds;
   final eye = Vector3(
     .87 * math.sin(a),
@@ -37,24 +42,46 @@ final _lawn = Vector3(320, 4.2, 1320);
     seconds: seconds,
   );
   vp.setRow(2, (vp.getRow(3) - vp.getRow(2)) * .5);
-  final lawn = Float32List(20)
+  final lawn = Float32List(48)
     ..setAll(0, vp.storage)
     ..setAll(16, eye.storage)
     ..[19] = seconds % flightSeconds;
+  if (puppy) writePuppyPose(lawn, seconds);
   return (city: city, lawn: lawn);
 }
 
 Future<MetalStrandLayer> meadow(
   MetalBackend backend,
   int width,
-  int height,
-) async {
-  final source = await backend.assets.load('assets/park.metal');
+  int height, {
+  bool puppy = true,
+}) async {
+  Future<String> shader(String name) async => utf8.decode(
+    Uint8List.sublistView(await backend.assets.load('assets/$name.metal')),
+  );
+  final source = StringBuffer();
+  if (puppy) source.writeln('#define PARK_PUPPY 1');
+  source.writeln(await shader('park'));
+  source.writeln(parkGrassShader);
+  final groom = puppy
+      ? readGroom(
+          Uint8List.sublistView(
+            await backend.assets.load('assets/puppy.groom.json'),
+          ),
+        )
+      : null;
+  if (groom != null) {
+    final puppyCoat = groom.profile;
+    source.writeln(puppyRegions(groom));
+    source.writeln('constant uint coatCount = ${puppyCoat.count}u;');
+    source.writeln('constant StrandField coat = ${strandField(puppyCoat)};');
+    source.writeln(await shader('puppy'));
+  }
   return MetalStrandLayer(
     backend,
     width,
     height,
-    source: utf8.decode(Uint8List.sublistView(source)) + parkGrassShader,
+    source: source.toString(),
     batches: [
       for (final entry in parkGrass.entries)
         (
@@ -69,11 +96,21 @@ Future<MetalStrandLayer> meadow(
       (vertex: 'leaves', vertices: 8, count: 16 * 64 * 32),
       (vertex: 'fallingLeaves', vertices: 14, count: 64),
       (vertex: 'flowers', vertices: 10, count: 720 * 16),
+      if (groom != null) ...[
+        (vertex: 'puppySkin', vertices: 66, count: 46 * 24),
+        (vertex: 'puppyWhisker', vertices: 10, count: 24),
+        (
+          vertex: 'puppyFur',
+          vertices: groom.profile.verticesPerStrip,
+          count: groom.count,
+        ),
+      ],
     ],
   );
 }
 
 Future<void> runPark(MetalBackend backend, List<String> args) async {
+  final puppy = !args.contains('--no-puppy');
   final uhd = args.contains('--4k');
   final width = uhd ? 3840 : downtownWidth,
       height = uhd ? 2160 : downtownHeight;
@@ -98,10 +135,13 @@ Future<void> runPark(MetalBackend backend, List<String> args) async {
       : null;
   MetalStrandLayer? layer;
   try {
-    final grass = layer = await meadow(backend, width, height);
-    await city.warmUp(backdrop, parkCamera(start).city);
+    final grass = layer = await meadow(backend, width, height, puppy: puppy);
+    await city.warmUp(backdrop, parkCamera(start, puppy: puppy).city);
     Future<void> draw(gpu.Texture color, Duration elapsed) async {
-      final camera = parkCamera(start + elapsed.inMicroseconds / 1e6);
+      final camera = parkCamera(
+        start + elapsed.inMicroseconds / 1e6,
+        puppy: puppy,
+      );
       Future<void> drawCity() => city.renderer.draw(backdrop, camera.city);
       Future<void> drawPark() =>
           grass.draw(color, backdrop, camera.lawn, overlay: hud?.texture);

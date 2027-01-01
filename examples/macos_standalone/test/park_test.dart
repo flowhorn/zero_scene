@@ -1,17 +1,28 @@
 @TestOn('mac-os')
 library;
 
+import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:scene_formats_groom/groom.dart';
 import 'package:scene_metal/scene_metal.dart';
 import 'package:test/test.dart';
+import 'package:vector_math/vector_math.dart' show Matrix4, Vector4;
 
 import '../bin/downtown.dart' show flightSeconds;
 import '../bin/park.dart';
 import '../bin/park_grass.dart';
+import '../bin/park_puppy.dart';
 
 void main() {
+  late final backend = installMetal(
+    root: Directory.current,
+    engine: Directory('../../packages/scene3d'),
+    optimizations: MetalOptimization.values,
+  );
+
   test(
     'the two lawn fields meet at the seam and keep the original draw budget',
     () {
@@ -41,14 +52,137 @@ void main() {
     }
   });
 
-  test('the meadow and canopy move repeatably under a fixed camera', () async {
-    final backend = installMetal(
-      root: Directory.current,
-      engine: Directory('../../packages/scene3d'),
-      optimizations: MetalOptimization.values,
+  test('the coat round-trips and binds the expected puppy surfaces', () {
+    final bytes = File('assets/puppy.groom.json').readAsBytesSync();
+    final coat = readGroom(bytes);
+    expect(
+      jsonDecode(utf8.decode(writeGroom(coat))),
+      jsonDecode(utf8.decode(bytes)),
     );
+    expect(coat.regions.length, 23);
+    expect(coat.count, 82944);
+    expect(coat.rootAt(0).region.surface, 'back');
+    expect(coat.rootAt(coat.count - 1).region.surface, 'bridge');
+    expect(puppyRegions(coat), contains('FurRegion'));
+    final unknown = utf8.encode(
+      utf8.decode(bytes).replaceFirst('"back"', '"mane"'),
+    );
+    expect(() => puppyRegions(readGroom(unknown)), throwsFormatException);
+  });
+
+  test('puppy stays in view, rests and closes its loop', () {
+    expect(puppyPose(0), puppyPose(flightSeconds.toDouble()));
+    expect(puppyPose(-.25), puppyPose(flightSeconds - .25));
+    final a = puppyPose(.2), b = puppyPose(1.4);
+    expect((a.x, a.z, a.stride), (b.x, b.z, b.stride));
+    expect(b.run, 0);
+    expect(b.attention, 1);
+    var previous = puppyPose(0);
+    for (var i = 0; i <= flightSeconds * 30; i++) {
+      final time = i / 30;
+      final dog = puppyPose(time);
+      final camera = parkCamera(time);
+      final vp = Matrix4.fromFloat32List(
+        Float32List.sublistView(camera.lawn, 0, 16),
+      );
+      for (final offset in [-.38, .38]) {
+        final clip = vp.transform(
+          Vector4(
+            dog.x + math.sin(dog.yaw) * offset,
+            .32,
+            dog.z + math.cos(dog.yaw) * offset,
+            1,
+          ),
+        );
+        expect(clip.w, greaterThan(0));
+        expect((clip.x / clip.w).abs(), lessThan(.9), reason: 'time $time');
+      }
+      expect(
+        math.cos(dog.yaw - previous.yaw),
+        greaterThan(.9),
+        reason: 'time $time',
+      );
+      expect(dog.run, inInclusiveRange(0, 1));
+      previous = dog;
+    }
+  });
+
+  test('running paws stay planted through each ground contact', () {
+    final block = Float32List(48);
+    final planted = List<math.Point<double>?>.filled(4, null);
+    final counts = List<int>.filled(4, 0);
+    for (var i = 0; i < flightSeconds * 60; i++) {
+      writePuppyPose(block, i / 60);
+      final c = math.cos(block[22]), s = math.sin(block[22]);
+      for (var leg = 0; leg < 4; leg++) {
+        final k = 32 + 4 * leg;
+        // Only the stance phase at full speed, outside a jump.
+        if (block[24] != 1 || block[27] > 0 || block[k + 1] > .041001) {
+          planted[leg] = null;
+          continue;
+        }
+        final point = math.Point(
+          block[20] + block[k] * c + block[k + 2] * s,
+          block[21] + block[k + 2] * c - block[k] * s,
+        );
+        if (planted[leg] case final previous?) {
+          expect(point.distanceTo(previous), lessThan(.0001));
+          counts[leg]++;
+        } else {
+          planted[leg] = point;
+        }
+      }
+    }
+    expect(counts, everyElement(greaterThan(100)));
+    expect(parkCamera(1.2).lawn[28], 1); // Play bow
+    expect(parkCamera(12.9).lawn[29], 1); // Sniff
+    expect(parkCamera(6.67).lawn[27], 1); // Leap
+    expect(parkCamera(6.67, puppy: false).lawn.skip(20), everyElement(0));
+  });
+
+  test(
+    'the moving coat renders in front of the lawn and can be disabled',
+    () async {
+      const w = 384, h = 216;
+      final target = backend.context.createTexture(.devicePrivate, w, h);
+      final sky = backend.context.createTexture(.devicePrivate, 1, 1)
+        ..overwrite(ByteData(4)..setUint32(0, 0x709bd0ff));
+      addTearDown(() {
+        backend.host.releaseTexture(target);
+        backend.host.releaseTexture(sky);
+      });
+      final empty = await meadow(backend, w, h, puppy: false);
+      addTearDown(empty.dispose);
+      final park = await meadow(backend, w, h);
+      addTearDown(park.dispose);
+      final constants = parkCamera(0).lawn;
+      Future<Uint8List> render(MetalStrandLayer layer) async {
+        await layer.draw(target, sky, constants);
+        return backend.readTextureAsync(target);
+      }
+
+      final lawn = await render(empty);
+      final resting = await render(park);
+      // Keep the eye, wind and foliage fixed while advancing only the dog.
+      constants.setAll(20, parkCamera(2.4).lawn.skip(20));
+      final running = await render(park);
+      int changed(Uint8List a, Uint8List b) {
+        var pixels = 0;
+        for (var i = 0; i < a.length; i += 4) {
+          if ((a[i] - b[i]).abs() > 25) pixels++;
+        }
+        return pixels;
+      }
+
+      expect(changed(resting, lawn), greaterThan(w * h * .02));
+      expect(changed(resting, running), greaterThan(w * h * .03));
+      expect(changed(lawn, await render(empty)), 0);
+    },
+  );
+
+  test('the meadow and canopy move repeatably under a fixed camera', () async {
     const w = 384, h = 216;
-    final grass = await meadow(backend, w, h);
+    final grass = await meadow(backend, w, h, puppy: false);
     addTearDown(grass.dispose);
     final target = backend.context.createTexture(.devicePrivate, w, h);
     final sky = backend.context.createTexture(.devicePrivate, 1, 1)
