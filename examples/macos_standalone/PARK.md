@@ -40,22 +40,47 @@ strength, guard hair fraction, sheen or transmission and restart the demo
 to rebuild the shader. The grass keeps its existing in-memory profiles.
 With `--no-puppy` the renderer skips the coat asset and all puppy draws.
 
-The [park adapter](bin/park_puppy.dart) maps surface names to patch
-indices. At load time [the binder](bin/park_skin.dart) projects the root
-grid onto the skin strips by longitude and sine latitude. The file names
-the expected topology and anchors 48 cubic guides to triangles. The
-binder blends controls by inverse squared distance on each unit sphere
-in rest space. Each hair and whisker keeps a triangle, barycentric
-weights and a rest point. The packed 64-byte records occupy about 5.1 MiB.
+[assets/puppy.glb](assets/puppy.glb) holds one closed skin of 37,882
+vertices and 75,760 triangles on 27 joints. Scene imports the skeleton and
+the weights. [The rig](bin/park_puppy_rig.dart) turns the route, gait and
+gestures into joint transforms each frame. Two-bone IK from
+[scene_character](../../packages/scene_character) bends the legs so the paws
+meet their footprints. The longest strides are beyond the legs' natural
+reach, so the bones stretch, by up to 30% for a moment.
 
-The [puppy shader](assets/puppy.metal) poses 18,400 vertices in a Metal
-compute pass. The spine blends pelvis and shoulder transforms. The upper
-legs blend into the trunk, and the ears bend from the skull to the tips.
-The skin and coat read the same positions. Each strand uses the interpolated
-normal and comb to orient its curve. Nearby tips gather around a shared
-mesh corner. Five of the 36 layers provide shorter, softer underfur.
-The body is still a set of procedural patches. See [the fur notes](FUR.md)
-for reference material and limits.
+At load time [the binder](bin/park_skin.dart) spreads each region's strands
+evenly by area. Neighbouring regions blend across their borders, which are
+tighter around the muzzle to keep the long head fur off it. The coat file
+names the mesh it was made for and anchors 48 cubic guides to triangles. The
+binder mixes the guides by inverse squared distance within each region.
+Clumps are measured along the skin, so hair on an ear cannot join the cheek
+behind it. Each strand and whisker keeps three vertices, barycentric weights
+and its finished curve. The 96-byte records occupy about 7.6 MiB.
+
+The [puppy shader](assets/puppy.metal) skins the mesh in a Metal compute
+pass. The skin and coat read the same positions. Each strand uses the
+interpolated normal and comb to orient its curve. Nearby tips gather around
+a shared vertex. Five of the 36 layers provide shorter, softer underfur.
+Eyes, lids, nose, tongue, collar and tag are small procedural shapes that
+ride on the head and collar joints. See [the fur notes](FUR.md) for
+reference material and limits.
+
+### Changing the body
+
+[tool/puppy/shape.dart](tool/puppy/shape.dart) describes the puppy as
+blended solids with colours, fur directions and joint weights.
+[tool/puppy/surface.dart](tool/puppy/surface.dart) turns them into a mesh.
+After editing the shape, run
+
+```sh
+dart run tool/build_puppy.dart
+```
+
+It rewrites `puppy.glb` and, when the triangles change, moves the guides in
+`puppy.groom.json` to the nearest skin. It stops if the mesh is not a closed
+surface. Running it again without changes gives identical files. The tangents
+in the GLB hold the fur direction, and the first texture coordinate holds
+the coat region.
 
 ## Dash
 
@@ -113,6 +138,7 @@ A four-sample depth pass resolves the overlapping strips, then a
 depth-of-field filter softens the skyline and nearest tips.
 
 [The GPU test](test/park_test.dart) holds the camera still while the wind
-moves the blades and leaves. It also checks overlay compositing.
+moves the blades and leaves. It also checks overlay compositing, the
+puppy's mesh, weights and hair roots, and that its paws stay planted.
 Run it with `dart test test/park_test.dart`. See [SOURCES.md](assets/SOURCES.md)
 for city asset credits.

@@ -9,12 +9,13 @@ import 'dart:typed_data';
 import 'package:scene_formats_groom/groom.dart';
 import 'package:scene_metal/scene_metal.dart';
 import 'package:test/test.dart';
-import 'package:vector_math/vector_math.dart' show Matrix4, Vector4;
+import 'package:vector_math/vector_math.dart' show Matrix4, Vector3, Vector4;
 
 import '../bin/downtown.dart' show flightSeconds;
 import '../bin/park.dart';
 import '../bin/park_grass.dart';
 import '../bin/park_puppy.dart';
+import '../bin/park_puppy_rig.dart';
 import '../bin/park_skin.dart';
 
 void main() {
@@ -23,6 +24,8 @@ void main() {
     engine: Directory('../../packages/scene3d'),
     optimizations: MetalOptimization.values,
   );
+  late final ParkPuppy dog;
+  setUpAll(() async => dog = await ParkPuppy.load(backend));
 
   test(
     'the two lawn fields meet at the seam and keep the original draw budget',
@@ -53,7 +56,7 @@ void main() {
     }
   });
 
-  test('the coat round-trips and binds the expected puppy surfaces', () {
+  test('the coat round-trips and matches the mesh it was made for', () {
     final bytes = File('assets/puppy.groom.json').readAsBytesSync();
     final coat = readGroom(bytes);
     expect(
@@ -62,61 +65,99 @@ void main() {
     );
     expect(coat.regions.length, 23);
     expect(coat.count, 82944);
-    expect(coat.topology, puppyTopology);
+    expect(coat.topology, dog.skin.topology);
     expect(coat.regions.expand((r) => r.guides).length, 48);
     expect(coat.regions.fold<int>(0, (n, r) => n + r.undercoatLayers), 5);
     expect(coat.rootAt(0).region.surface, 'back');
     expect(coat.rootAt(coat.count - 1).region.surface, 'bridge');
-    expect(puppyRegions(coat), contains('FurRegion'));
-    final unknown = utf8.encode(
-      utf8.decode(bytes).replaceFirst('"back"', '"mane"'),
+    // Every region exists on the mesh. Only the mouth has no fur.
+    expect(
+      {for (final r in coat.regions) r.surface, 'mouth'},
+      {for (final id in dog.skin.regions) puppyRegionNames[id]},
     );
-    expect(() => puppyRegions(readGroom(unknown)), throwsFormatException);
   });
 
-  test('skin bindings cover both strip faces, the wrap seam and pole fans', () {
-    double angle(double col) => col * math.pi / 16;
-    double latitude(double row) => math.sin((row / 24 - .5) * math.pi);
-    expect(puppyTriangle(angle(2.2), latitude(10.3)).indices, (322, 354, 323));
-    expect(puppyTriangle(angle(2.8), latitude(10.7)).indices, (354, 323, 355));
-    expect(puppyTriangle(angle(31.8), latitude(10.7)).indices, (383, 320, 352));
-    expect(puppyTriangle(2 * math.pi, 0).indices, puppyTriangle(0, 0).indices);
-    expect(puppyTriangle(0, -1).indices, (32, 1, 33));
-    expect(puppyTriangle(0, 1).indices, (736, 768, 737));
-    expect(puppyTriangle(0, -1).weights, (0, 1, 0));
-    expect(puppyTriangle(0, 1).weights, (0, 1, 0));
-  });
-
-  test('packed roots address live skin triangles and reject stale meshes', () {
+  test('a coat for another mesh or an unknown surface is rejected', () {
     final text = File('assets/puppy.groom.json').readAsStringSync();
-    final coat = readGroom(utf8.encode(text));
-    final data = puppyBindings(coat);
-    expect(data.lengthInBytes, (coat.count + whiskerCount) * 64);
-    final words = Uint32List.sublistView(data);
-    final floats = Float32List.sublistView(data);
-    for (var i = 0; i < coat.count + whiskerCount; i++) {
-      final j = 16 * i, bits = words[j];
-      final a = bits & 1023, b = (bits >> 10) & 1023, c = bits >> 20;
-      final sum = floats[j + 1] + floats[j + 2] + floats[j + 3];
-      if (a >= 800 ||
-          b >= 800 ||
-          c >= 800 ||
-          a == b ||
-          b == c ||
-          c == a ||
-          !sum.isFinite ||
-          (sum - 1).abs() > 1e-6) {
-        fail('Invalid triangle or weights for root $i');
-      }
-    }
+    final guide = RegExp(r'"triangle":\s*\[\d+, \d+, \d+\]');
     for (final stale in [
-      text.replaceFirst(puppyTopology, 'another-layout'),
-      text.replaceFirst('[695, 727, 696]', '[695, 727, 799]'),
+      text.replaceFirst(dog.skin.topology, 'another-layout'),
+      text.replaceFirst('"back"', '"mane"'),
+      text.replaceFirst('"back"', '"mouth"'),
+      text.replaceFirst(guide, '"triangle": [0, 1, ${dog.vertexCount - 1}]'),
     ]) {
+      expect(stale, isNot(text));
       expect(
-        () => puppyBindings(readGroom(utf8.encode(stale))),
+        () => bindPuppyCoat(
+          dog.skin,
+          readGroom(utf8.encode(stale)),
+          head: Vector3.zero(),
+          collar: Vector3.zero(),
+        ),
         throwsFormatException,
       );
+    }
+  });
+
+  test('the skin is one closed surface', () {
+    final triangles = dog.skin.triangles;
+    final edges = <(int, int)>{};
+    final next = List.generate(dog.vertexCount, (_) => <int>[]);
+    for (final (a, b, c) in triangles) {
+      for (final (i, j) in [(a, b), (b, c), (c, a)]) {
+        expect(edges.add((i, j)), isTrue, reason: 'edge $i-$j is used twice');
+        next[i].add(j);
+      }
+    }
+    expect(edges.every((e) => edges.contains((e.$2, e.$1))), isTrue);
+    final seen = {0}, queue = [0];
+    while (queue.isNotEmpty) {
+      queue.addAll(next[queue.removeLast()].where(seen.add));
+    }
+    expect(seen.length, dog.vertexCount);
+    // No holes through the body either, such as fused legs or a pierced cheek.
+    expect(dog.vertexCount - triangles.length ~/ 2, 2);
+  });
+
+  test('the packed skin and hair roots are valid', () {
+    final data = dog.bindings();
+    final words = Uint32List.sublistView(data);
+    final floats = Float32List.sublistView(data);
+    final bytes = Uint8List.sublistView(data);
+    final vertices = dog.vertexCount, coat = dog.groom;
+    final first = 16 * vertices + 3 * dog.triangleCount;
+    expect(words.length, first + 24 * (coat.count + whiskerCount));
+    final joints = (dog.constants(parkCamera(0).lawn).length - 48) ~/ 12;
+    expect(joints, 27);
+    for (var i = 0; i < vertices; i++) {
+      final influences = bytes.sublist(64 * i + 48, 64 * i + 56);
+      if (influences.skip(4).fold<int>(0, (a, b) => a + b) != 255 ||
+          influences.take(4).any((joint) => joint >= joints) ||
+          !floats.sublist(16 * i, 16 * i + 12).every((e) => e.isFinite)) {
+        fail('Invalid skin at vertex $i: $influences');
+      }
+    }
+
+    final faces = dog.skin.triangles.toSet();
+    final softLayers = [
+      for (final r in coat.regions)
+        for (var j = 0; j < r.layers; j++) j < r.undercoatLayers,
+    ];
+    final perLayer = coat.profile.roots.count;
+    for (var i = 0; i < coat.count + whiskerCount; i++) {
+      final j = first + 24 * i, clump = words[j + 3];
+      final u = floats[j + 4], v = floats[j + 5];
+      final soft = i < coat.count && softLayers[i ~/ perLayer];
+      if (!faces.contains((words[j], words[j + 1], words[j + 2])) ||
+          clump & 0x7fffffff >= vertices ||
+          clump >> 31 != (soft ? 1 : 0) ||
+          u < 0 ||
+          v < 0 ||
+          u + v > 1 + 1e-6 ||
+          !floats.sublist(j + 4, j + 24).every((e) => e.isFinite) ||
+          (i < coat.count && floats[j + 18] <= 0)) {
+        fail('Invalid record for root $i');
+      }
     }
   });
 
@@ -157,24 +198,49 @@ void main() {
     }
   });
 
+  test('the skeleton closes its loop', () {
+    final start = dog.constants(parkCamera(0).lawn);
+    final end = dog.constants(parkCamera(flightSeconds.toDouble()).lawn);
+    expect(start, orderedEquals(end));
+    final before = dog.constants(parkCamera(flightSeconds - .0001).lawn);
+    for (var i = 48; i < start.length; i++) {
+      expect(before[i], closeTo(start[i], .002));
+    }
+  });
+
   test('running paws stay planted through each ground contact', () {
     final block = Float32List(48);
     final planted = List<math.Point<double>?>.filled(4, null);
     final counts = List<int>.filled(4, 0);
+    // The puppy rests at 0 s with bent legs of their natural length.
+    final bind = List<double?>.filled(4, null);
+    var longest = 1.0;
     for (var i = 0; i < flightSeconds * 60; i++) {
       writePuppyPose(block, i / 60);
-      final c = math.cos(block[22]), s = math.sin(block[22]);
+      dog.pose(block);
       for (var leg = 0; leg < 4; leg++) {
         final k = 32 + 4 * leg;
+        final name = '${leg < 2 ? 'Front' : 'Hind'}.${leg.isOdd ? 'R' : 'L'}';
+        final [hip, knee, paw] = [
+          for (final part in ['Upper', 'Lower', 'Paw'])
+            dog.joint('$part$name').globalTransform.getTranslation(),
+        ];
+        // The bones stretch a little to reach the farthest footprints.
+        final length = hip.distanceTo(knee) + knee.distanceTo(paw);
+        bind[leg] ??= length;
+        longest = math.max(longest, length / bind[leg]!);
+        if (block[27] == 0) {
+          final target = dog.root.globalTransform.transform3(
+            Vector3(block[k], block[k + 1], block[k + 2]),
+          );
+          expect(paw.distanceTo(target), lessThan(.0001));
+        }
         // Only the stance phase at full speed, outside a jump.
         if (block[24] != 1 || block[27] > 0 || block[k + 1] > .041001) {
           planted[leg] = null;
           continue;
         }
-        final point = math.Point(
-          block[20] + block[k] * c + block[k + 2] * s,
-          block[21] + block[k + 2] * c - block[k] * s,
-        );
+        final point = math.Point(paw.x, paw.z);
         if (planted[leg] case final previous?) {
           expect(point.distanceTo(previous), lessThan(.0001));
           counts[leg]++;
@@ -184,6 +250,7 @@ void main() {
       }
     }
     expect(counts, everyElement(greaterThan(100)));
+    expect(longest, lessThan(1.31));
     expect(parkCamera(1.2).lawn[28], 1); // Play bow
     expect(parkCamera(12.9).lawn[29], 1); // Sniff
     expect(parkCamera(6.67).lawn[27], 1); // Leap
@@ -201,13 +268,17 @@ void main() {
         backend.host.releaseTexture(target);
         backend.host.releaseTexture(sky);
       });
-      final empty = await meadow(backend, w, h, puppy: false);
+      final empty = await meadow(backend, w, h);
       addTearDown(empty.dispose);
-      final park = await meadow(backend, w, h);
+      final park = await meadow(backend, w, h, puppy: dog);
       addTearDown(park.dispose);
       final constants = parkCamera(0).lawn;
       Future<Uint8List> render(MetalStrandLayer layer) async {
-        await layer.draw(target, sky, constants);
+        await layer.draw(
+          target,
+          sky,
+          layer == park ? dog.constants(constants) : constants,
+        );
         return backend.readTextureAsync(target);
       }
 
@@ -232,7 +303,7 @@ void main() {
 
   test('the meadow and canopy move repeatably under a fixed camera', () async {
     const w = 384, h = 216;
-    final grass = await meadow(backend, w, h, puppy: false);
+    final grass = await meadow(backend, w, h);
     addTearDown(grass.dispose);
     final target = backend.context.createTexture(.devicePrivate, w, h);
     final sky = backend.context.createTexture(.devicePrivate, 1, 1)

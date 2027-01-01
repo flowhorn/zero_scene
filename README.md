@@ -59,7 +59,7 @@ This experiment started in [flutter_scene#790](https://github.com/bdero/flutter_
 - [zero_scene_renderer](packages/zero_scene_renderer) schedules render passes and partitions indexed geometry into meshlets in plain Dart.
 - [scene_groom](packages/scene_groom) defines strands, guides and surface attachments in pure Dart. The [park puppy](examples/macos_standalone/PARK.md) uses it for fur.
 - [scene_vegetation](packages/scene_vegetation) builds on those strands for the park meadow and Manhattan grass patches. It also defines the park elm, tree crowns, wind and levels of detail.
-- [scene_character](packages/scene_character) mixes gait clips by speed and plants the feet of rigged Scene characters on uneven ground. The park uses it for Dash.
+- [scene_character](packages/scene_character) mixes gait clips by speed and plants the feet of rigged Scene characters on uneven ground. The park uses it for Dash and for the puppy's legs.
 - [scene_formats_groom](packages/scene_formats_groom) reads and writes procedural surface groom recipes. It is an optional dependency for apps that load coat assets.
 - [scene_metal](packages/scene_metal/README.md) includes the [Metal bindings](packages/scene_metal/lib/src/metal), backend, native command encoder, macOS host and packaged shaders.
 - [Bootstrap](tool/bootstrap.dart) extracts the pinned `scene3d` into an ignored directory under `packages/` and applies [the renderer patch](patches/scene3d.patch). Both benchmark hosts use this copy. The patch carries GPU instance culling, indirect draws, LOD and Hi-Z from the experiment. The depth sampling path is enabled only on this Metal backend.
