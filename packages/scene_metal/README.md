@@ -260,6 +260,10 @@ The command queue posts completion back to Dart asynchronously.
 `maxFramesInFlight` to 1, 2 or 3 to change the limit. The host drains
 outstanding draws before closing the window.
 
+To draw inside another AppKit app, pass its `CAMetalLayer` to `runMetalLayer`.
+It follows the same rules, sets the layer's device and stops when `closed`
+returns true. The app owns the window, layer size and input.
+
 This proof of concept supports one window with a fixed render size and
 layer display sync.
 It has no input forwarding, compressed formats or inline GLSL. Use offscreen targets for readback.

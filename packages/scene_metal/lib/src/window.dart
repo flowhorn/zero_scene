@@ -59,12 +59,9 @@ Future<void> runMetalWindow({
   void Function(Duration elapsed, double presentedSeconds)? onPresented,
   int maxFramesInFlight = 3,
 }) async {
-  RangeError.checkValueInInterval(maxFramesInFlight, 1, 3, 'maxFramesInFlight');
+  _checkFrames(maxFramesInFlight, frameLimit);
   RangeError.checkValueInInterval(width, 1, 16384);
   RangeError.checkValueInInterval(height, 1, 16384);
-  if (frameLimit != null && frameLimit <= 0) {
-    throw ArgumentError.value(frameLimit, 'frameLimit');
-  }
   if (!isMetalWindowHost) {
     throw StateError('Windowed rendering requires the Scene AppKit launcher.');
   }
@@ -78,7 +75,77 @@ Future<void> runMetalWindow({
     ),
   );
   if (pointer == nullptr) throw StateError('Could not open the Metal window');
-  final layer = CAMetalLayer.fromRaw(raw.CAMetalLayer.fromPointer(pointer));
+  try {
+    final count = await _presentFrames(
+      backend: backend,
+      layer: CAMetalLayer.fromRaw(raw.CAMetalLayer.fromPointer(pointer)),
+      closed: _closed,
+      draw: draw,
+      frameLimit: frameLimit,
+      durationLimit: durationLimit,
+      onPresented: onPresented,
+      maxFramesInFlight: maxFramesInFlight,
+    );
+    stdout.writeln(
+      'Presented $count frames directly to CAMetalLayer (pid $pid).',
+    );
+  } finally {
+    _closeWindow();
+  }
+}
+
+/// Draws into a CAMetalLayer owned by another host, such as a Metal view in
+/// an AppKit app, until [closed] returns true. Sets the layer's device. The
+/// host owns the layer's size and keeps it alive until this future completes.
+///
+/// [draw] follows the rules of [runMetalWindow]. Delay its future to wait
+/// for the next change instead of drawing continuously. Each frame gets a
+/// drawable at the layer's current size, as [Texture.width] and
+/// [Texture.height]. Returns the number of presented frames.
+Future<int> runMetalLayer({
+  required MetalBackend backend,
+  required Pointer<Void> layer,
+  required bool Function() closed,
+  required Future<void> Function(Texture color, Duration elapsed) draw,
+  int? frameLimit,
+  Duration? durationLimit,
+  void Function(Duration elapsed, double presentedSeconds)? onPresented,
+  int maxFramesInFlight = 3,
+}) {
+  _checkFrames(maxFramesInFlight, frameLimit);
+  if (layer == nullptr) throw ArgumentError.value(layer, 'layer');
+  return _presentFrames(
+    backend: backend,
+    layer: CAMetalLayer.fromRaw(raw.CAMetalLayer.fromPointer(layer.cast()))
+      ..device = backend._context.device,
+    closed: closed,
+    draw: draw,
+    frameLimit: frameLimit,
+    durationLimit: durationLimit,
+    onPresented: onPresented,
+    maxFramesInFlight: maxFramesInFlight,
+  );
+}
+
+void _checkFrames(int maxFramesInFlight, int? frameLimit) {
+  RangeError.checkValueInInterval(maxFramesInFlight, 1, 3, 'maxFramesInFlight');
+  if (frameLimit != null && frameLimit <= 0) {
+    throw ArgumentError.value(frameLimit, 'frameLimit');
+  }
+}
+
+Future<int> _presentFrames({
+  required MetalBackend backend,
+  required CAMetalLayer layer,
+  required bool Function() closed,
+  required Future<void> Function(Texture color, Duration elapsed) draw,
+  required int? frameLimit,
+  required Duration? durationLimit,
+  required void Function(Duration elapsed, double presentedSeconds)?
+  onPresented,
+  required int maxFramesInFlight,
+}) async {
+  final gpu = backend._context;
   final clock = Stopwatch()..start();
   final pending = Queue<Future<void>>();
   var count = 0;
@@ -128,9 +195,9 @@ Future<void> runMetalWindow({
   }
 
   try {
-    while (!_closed() && (frameLimit == null || count < frameLimit)) {
+    while (!closed() && (frameLimit == null || count < frameLimit)) {
       if (pending.length == maxFramesInFlight) await pending.removeFirst();
-      if (failure != null || _closed()) break;
+      if (failure != null || closed()) break;
       if (durationLimit != null && clock.elapsed >= durationLimit) break;
       final drawable = objc.autoReleasePool(() => layer.nextDrawable());
       if (drawable == null) {
@@ -144,10 +211,7 @@ Future<void> runMetalWindow({
     }
   } finally {
     await Future.wait(pending);
-    _closeWindow();
   }
   if (failure != null) Error.throwWithStackTrace(failure!, trace!);
-  stdout.writeln(
-    'Presented $count frames directly to CAMetalLayer (pid $pid).',
-  );
+  return count;
 }
